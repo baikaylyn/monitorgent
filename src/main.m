@@ -5,6 +5,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import "MGAppDelegate.h"
+#import "MGSampler.h"
 #import "MGSelfTest.h"
 #import "MGStatusIcon.h"
 #include <string.h>
@@ -22,6 +23,7 @@ int main(int argc, const char *argv[]) {
         // 冒烟自检：不启动 UI，直接把一帧数据打到标准输出，便于命令行验证
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--selftest") == 0) return MGMainSelfTest();
+            if (strcmp(argv[i], "--battery-probe") == 0) { MGPrintBatteryProbe(); return 0; }
             if (strcmp(argv[i], "--hover-selftest") == 0) return MGMainHoverTest();
             if ((strcmp(argv[i], "--render-panel") == 0 ||
                  strcmp(argv[i], "--render-panel-light") == 0) && i + 1 < argc) {

@@ -31,6 +31,8 @@ typedef NS_ENUM(NSInteger, MGStatusMode) {
     MGStatusModePower,
     MGStatusModeTemp,
     MGStatusModeIconOnly,
+    MGStatusModeSystemCharge,   // 系统电量 %（CurrentCapacity，与系统设置一致）
+    MGStatusModeHardwareCharge, // 硬件电量 %（电芯 raw 容量比）
 };
 
 /// 压力胶囊右侧的副读数：图标固定是压力胶囊，这里决定温度/电池温度是否并排显示
@@ -57,6 +59,8 @@ static const NSUInteger kMGHistoryCapacity = 90;
     NSMutableArray<NSNumber *> *_powerHistory;
     NSMutableArray<NSNumber *> *_tempHistory;
     NSMutableArray<NSNumber *> *_memoryHistory;
+    NSMutableArray<NSNumber *> *_cpuUserHistory;
+    NSMutableArray<NSNumber *> *_cpuSystemHistory;
     NSMutableArray<NSNumber *> *_netDownHistory;
     NSMutableArray<NSNumber *> *_netUpHistory;
     NSMutableArray<NSNumber *> *_diskReadHistory;
@@ -111,6 +115,8 @@ static const NSUInteger kMGHistoryCapacity = 90;
     _powerHistory = [NSMutableArray array];
     _tempHistory = [NSMutableArray array];
     _memoryHistory = [NSMutableArray array];
+    _cpuUserHistory = [NSMutableArray array];
+    _cpuSystemHistory = [NSMutableArray array];
     _netDownHistory = [NSMutableArray array];
     _netUpHistory = [NSMutableArray array];
     _diskReadHistory = [NSMutableArray array];
@@ -326,6 +332,8 @@ static const CGFloat kMGStatusIconSize = 16;
     if (snapshot.memory.total) {
         [_memoryHistory addObject:@((double)snapshot.memory.used / (double)snapshot.memory.total)];
     }
+    if (!isnan(snapshot.cpu.user)) [_cpuUserHistory addObject:@(snapshot.cpu.user)];
+    if (!isnan(snapshot.cpu.system)) [_cpuSystemHistory addObject:@(snapshot.cpu.system)];
     [_netDownHistory addObject:@(snapshot.net.downBps)];
     [_netUpHistory addObject:@(snapshot.net.upBps)];
     [_diskReadHistory addObject:@(snapshot.disk.readBps)];
@@ -333,6 +341,8 @@ static const CGFloat kMGStatusIconSize = 16;
     while (_powerHistory.count > kMGHistoryCapacity)  [_powerHistory removeObjectAtIndex:0];
     while (_tempHistory.count > kMGHistoryCapacity)   [_tempHistory removeObjectAtIndex:0];
     while (_memoryHistory.count > kMGHistoryCapacity) [_memoryHistory removeObjectAtIndex:0];
+    while (_cpuUserHistory.count > kMGHistoryCapacity)   [_cpuUserHistory removeObjectAtIndex:0];
+    while (_cpuSystemHistory.count > kMGHistoryCapacity) [_cpuSystemHistory removeObjectAtIndex:0];
     while (_netDownHistory.count > kMGHistoryCapacity)  [_netDownHistory removeObjectAtIndex:0];
     while (_netUpHistory.count > kMGHistoryCapacity)    [_netUpHistory removeObjectAtIndex:0];
     while (_diskReadHistory.count > kMGHistoryCapacity) [_diskReadHistory removeObjectAtIndex:0];
@@ -346,6 +356,8 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.powerHistory = _powerHistory;
     _panelView.tempHistory = _tempHistory;
     _panelView.memoryHistory = _memoryHistory;
+    _panelView.cpuUserHistory = _cpuUserHistory;
+    _panelView.cpuSystemHistory = _cpuSystemHistory;
     _panelView.netDownHistory = _netDownHistory;
     _panelView.netUpHistory = _netUpHistory;
     _panelView.diskReadHistory = _diskReadHistory;
@@ -358,8 +370,11 @@ static const CGFloat kMGStatusIconSize = 16;
 
 /// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
 - (void)attachProcessIcons:(MGSnapshot *)snapshot {
-    if (_popover.isShown && _panelView.page != MGPageMemory) return;   // 不在这页就别花开销
-    for (MGProcessInfo *p in snapshot.topProcesses) {
+    MGPage page = _panelView.page;
+    if (_popover.isShown && page != MGPageMemory && page != MGPageOverview) return; // 不在这两页就别花开销
+    NSArray<MGProcessInfo *> *targets = (page == MGPageOverview)
+        ? snapshot.topCPUProcesses : snapshot.topProcesses;
+    for (MGProcessInfo *p in targets) {
         if (p.icon) continue;
         NSNumber *key = @(p.pid);
         NSImage *cached = _iconCache[key];
@@ -432,6 +447,14 @@ static const CGFloat kMGStatusIconSize = 16;
         case MGStatusModeIconOnly:
             ringText = @"";
             break;
+        case MGStatusModeSystemCharge:
+            ringText = s.battery.percent < 0 ? @"—"
+                     : [NSString stringWithFormat:@"%d%%", s.battery.percent];
+            break;
+        case MGStatusModeHardwareCharge:
+            ringText = isnan(s.battery.hardwarePercent) ? @"—"
+                     : [NSString stringWithFormat:@"%.0f%%", s.battery.hardwarePercent];
+            break;
     }
 
     // 第二段数字：温度计读数
@@ -447,7 +470,11 @@ static const CGFloat kMGStatusIconSize = 16;
     NSMutableArray *desc = [NSMutableArray array];
     [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];
-    if (ringText.length) [desc addObject:ringText];
+    if (ringText.length) {
+        NSString *label = (_mode == MGStatusModeSystemCharge) ? @"系统电量"
+                        : (_mode == MGStatusModeHardwareCharge) ? @"硬件电量" : nil;
+        [desc addObject:label ? [NSString stringWithFormat:@"%@ %@", label, ringText] : ringText];
+    }
     if (tempText.length) [desc addObject:[NSString stringWithFormat:@"温度 %@", tempText]];
     img.accessibilityDescription = [desc componentsJoinedByString:@"，"];
 
@@ -485,6 +512,8 @@ static const CGFloat kMGStatusIconSize = 16;
         @[@"整机功率",   @(MGStatusModePower)],
         @[@"CPU 温度",   @(MGStatusModeTemp)],
         @[@"仅图标",     @(MGStatusModeIconOnly)],
+        @[@"系统电量 %（推荐·与系统设置一致）", @(MGStatusModeSystemCharge)],
+        @[@"硬件电量 %（电芯 raw 读数）",       @(MGStatusModeHardwareCharge)],
     ];
     for (NSArray *pair in modes) {
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
@@ -493,6 +522,11 @@ static const CGFloat kMGStatusIconSize = 16;
         item.target = self;
         item.tag = [pair[1] integerValue];
         item.state = (_mode == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
+        if (item.tag == MGStatusModeSystemCharge) {
+            item.toolTip = @"取系统报告的当前电量，与「系统设置 → 电池」显示一致。推荐。";
+        } else if (item.tag == MGStatusModeHardwareCharge) {
+            item.toolTip = @"取电芯 raw 容量比（AppleRawCurrentCapacity / AppleRawMaxCapacity），是硬件实测口径，可能与系统电量差 1–3 个百分点。";
+        }
         [displayMenu addItem:item];
     }
     displayRoot.submenu = displayMenu;

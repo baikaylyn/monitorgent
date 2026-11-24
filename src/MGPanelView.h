@@ -25,6 +25,8 @@ typedef NS_ENUM(NSInteger, MGPage) {
 @property (nonatomic, copy) NSArray<NSNumber *> *powerHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *tempHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *memoryHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *cpuUserHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *cpuSystemHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *netDownHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *netUpHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *diskReadHistory;

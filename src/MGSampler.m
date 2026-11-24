@@ -10,6 +10,8 @@
 #import "MGNetProbe.h"
 
 #import <IOKit/IOKitLib.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 #import <AppKit/AppKit.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
@@ -48,6 +50,12 @@ typedef struct {
 }
 @end
 
+@implementation MGVolumeInfo
+@end
+
+@implementation MGTempReading
+@end
+
 @implementation MGSnapshot
 - (instancetype)init {
     self = [super init];
@@ -55,6 +63,7 @@ typedef struct {
         _temps = (MGTemps){NAN, NAN, NAN, NAN, NAN, NAN, NAN};
         _battery.percent = -1;
         _battery.healthPercent = NAN;
+        _battery.hardwarePercent = NAN;
         _battery.temperatureC = NAN;
         _battery.minutesRemaining = -1;
         _battery.minutesToFull = -1;
@@ -94,6 +103,8 @@ typedef struct {
     // 进程列表不必每秒全量扫，按 tick 降频
     NSUInteger _tick;
     NSArray<MGProcessInfo *> *_cachedProcesses;
+    NSArray<MGProcessInfo *> *_cachedCPUProcesses;
+    NSArray<MGVolumeInfo *> *_cachedVolumes;
     NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcTimes;
     CFTimeInterval _prevProcSampleTime;
 
@@ -128,6 +139,8 @@ typedef struct {
     MGProcessInfo *_busiest;
     NSString *_serial;
     int _adapterWatts;
+    int _adapterMaxWatts;
+    NSString *_adapterDesc;
 }
 
 - (instancetype)init {
@@ -280,6 +293,8 @@ typedef struct {
     snap.hasBattery = snap.battery.percent >= 0;
     snap.batterySerial = _serial;
     snap.adapterWatts = _adapterWatts;
+    snap.adapterMaxWatts = _adapterMaxWatts;
+    snap.adapterDesc = _adapterDesc;
     snap.lowPowerMode = NSProcessInfo.processInfo.isLowPowerModeEnabled;
     snap.memory = [self readMemory];
     snap.cpu = [self readCPUInto:snap];
@@ -315,6 +330,8 @@ typedef struct {
     if (_netProbe) {
         MGNetInfo *info = [_netProbe currentInfo];
         snap.publicIP = info.publicIP;
+        snap.publicIPCountry = info.publicIPCountry;
+        snap.wifiSSID = info.wifiSSID;
         snap.localIP = info.localIP;
         snap.pingMs = info.pingMs;
         snap.pingLoss = info.pingLoss;
@@ -325,12 +342,17 @@ typedef struct {
     [self fillSystemInfoInto:snap];
     [self fillDiskCapacityInto:snap];
 
+    // 挂载卷变化很少，10 秒刷一次即可（默认采样间隔 1 秒）
+    if (!_cachedVolumes || _tick % 10 == 0) _cachedVolumes = [self readVolumes];
+    snap.volumes = _cachedVolumes ?: @[];
+
     // 进程列表 3 秒刷一次即可，全量扫一遍开销不小
     _tick++;
     if (!_cachedProcesses || _tick % 3 == 1) {
         _cachedProcesses = [self readTopProcesses];
     }
     snap.topProcesses = _cachedProcesses ?: @[];
+    snap.topCPUProcesses = _cachedCPUProcesses ?: @[];
     snap.busiestProcess = _busiest;
     return snap;
 }
@@ -344,19 +366,37 @@ typedef struct {
     return v;
 }
 
+/// SMC 温度 key → 可读名。SMC key 后缀并不总是规律编号，按组内出现顺序编号最稳。
+static NSString *MGTempLabel(const char *key, int ordinal) {
+    if (!key || strlen(key) < 2) return @"传感器";
+    switch (key[1]) {
+        case 'p': return [NSString stringWithFormat:@"CPU 性能核心 %d", ordinal + 1];
+        case 'e': return [NSString stringWithFormat:@"CPU 能效核心 %d", ordinal + 1];
+        case 'g': return @"GPU";
+        case 'B': return @"电池";
+        case 'H': return @"SSD";
+        case 'm': return @"内存";
+        case 'W': return @"无线";
+        default:  return [NSString stringWithUTF8String:key] ?: @"传感器";
+    }
+}
+
 - (MGTemps)readTemperaturesInto:(MGSnapshot *)snap {
     MGTemps t = {NAN, NAN, NAN, NAN, NAN, NAN, NAN};
     MGTempStats stats;
     memset(&stats, 0, sizeof(stats));
     if (!_tempKeyCount) {
-        if (snap) snap.tempStats = stats;
+        if (snap) { snap.tempStats = stats; snap.tempReadings = @[]; }
         return t;
     }
 
     double minv[MGGroupCount], maxv[MGGroupCount], sum[MGGroupCount];
-    int cnt[MGGroupCount];
-    for (int i = 0; i < MGGroupCount; i++) { minv[i] = NAN; maxv[i] = NAN; sum[i] = 0; cnt[i] = 0; }
+    int cnt[MGGroupCount], seen[MGGroupCount];
+    for (int i = 0; i < MGGroupCount; i++) {
+        minv[i] = NAN; maxv[i] = NAN; sum[i] = 0; cnt[i] = 0; seen[i] = 0;
+    }
 
+    NSMutableArray<MGTempReading *> *readings = [NSMutableArray arrayWithCapacity:_tempKeyCount];
     for (int i = 0; i < _tempKeyCount; i++) {
         double v = [self temperatureForKey:&_tempKeys[i].key];
         if (isnan(v)) continue;
@@ -365,6 +405,13 @@ typedef struct {
         if (isnan(minv[g]) || v < minv[g]) minv[g] = v;
         sum[g] += v;
         cnt[g]++;
+
+        MGTempReading *r = [[MGTempReading alloc] init];
+        r.key = [NSString stringWithUTF8String:_tempKeys[i].key.name] ?: @"—";
+        r.label = MGTempLabel(_tempKeys[i].key.name, seen[g]++);
+        r.group = g;
+        r.value = v;
+        [readings addObject:r];
     }
 
     for (int i = 0; i < MGGroupCount; i++) {
@@ -373,7 +420,14 @@ typedef struct {
         stats.group[i].avg = cnt[i] ? sum[i] / cnt[i] : NAN;
         stats.group[i].count = cnt[i];
     }
-    if (snap) snap.tempStats = stats;
+    if (snap) {
+        snap.tempStats = stats;
+        [readings sortUsingComparator:^NSComparisonResult(MGTempReading *a, MGTempReading *b) {
+            if (a.group != b.group) return a.group < b.group ? NSOrderedAscending : NSOrderedDescending;
+            return [a.label localizedStandardCompare:b.label];
+        }];
+        snap.tempReadings = readings;
+    }
 
     t.cpuP = maxv[MGGroupCPU_P];
     t.cpuE = maxv[MGGroupCPU_E];
@@ -407,11 +461,41 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
     return out;
 }
 
+// 系统口径的电池健康度。
+// IOPowerSources 的 "Max Capacity" 是 Apple 官方定义的 "Full Charge Capacity"，
+// 单位百分比（IOPSKeys.h: kIOPSMaxCapacityKey），与"系统信息 → 电池 → 最大容量"
+// 同源。不要拿 AppleRawMaxCapacity / DesignCapacity 自己算：Apple Silicon 上
+// raw 是电芯实时估算值，会低于系统平滑后的标称满充容量，典型偏差 2~3 个百分点。
+static double mg_system_battery_health(void) {
+    CFTypeRef blob = IOPSCopyPowerSourcesInfo();
+    if (!blob) return NAN;
+    CFArrayRef list = IOPSCopyPowerSourcesList(blob);
+    double result = NAN;
+    if (list) {
+        for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+            CFTypeRef src = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, i));
+            if (!src || CFGetTypeID(src) != CFDictionaryGetTypeID()) continue;
+            // kIOPSMaxCapacityKey 是 C 字符串宏，必须转成 CFStringRef 才能查字典。
+            CFTypeRef n = CFDictionaryGetValue((CFDictionaryRef)src, CFSTR("Max Capacity"));
+            if (!n || CFGetTypeID(n) != CFNumberGetTypeID()) continue;
+            int v = 0;
+            if (CFNumberGetValue((CFNumberRef)n, kCFNumberIntType, &v) && v > 0 && v <= 100) {
+                result = (double)v;
+                break;
+            }
+        }
+    }
+    if (list) CFRelease(list);
+    CFRelease(blob);
+    return result;
+}
+
 - (MGBattery)readBattery {
     MGBattery b;
     memset(&b, 0, sizeof(b));
     b.percent = -1;
     b.healthPercent = NAN;
+    b.hardwarePercent = NAN;
     b.temperatureC = NAN;
     b.minutesRemaining = -1;
     b.minutesToFull = -1;
@@ -446,8 +530,17 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
     if (isnan(b.amperage)) b.amperage = 0;
     b.watts = b.voltage * b.amperage;
 
-    if (b.designCapacity > 0 && b.rawMaxCapacity > 0) {
-        b.healthPercent = (double)b.rawMaxCapacity / (double)b.designCapacity * 100.0;
+    // 优先用系统自己的百分比；拿不到时退回旧的 raw/design 估算，避免行为倒退。
+    b.healthPercent = mg_system_battery_health();
+    if (isnan(b.healthPercent) && b.designCapacity > 0 && b.rawMaxCapacity > 0) {
+        double fallback = (double)b.rawMaxCapacity / (double)b.designCapacity * 100.0;
+        b.healthPercent = MIN(fallback, 100.0);
+    }
+
+    // 硬件电量：电芯实测当前容量 / 电芯实测满充容量。
+    // 与 percent（系统按 CurrentCapacity 报的电量）并列展示，二者不完全相同是正常的。
+    if (b.rawMaxCapacity > 0 && b.currentCapacity > 0) {
+        b.hardwarePercent = (double)b.currentCapacity / (double)b.rawMaxCapacity * 100.0;
     }
 
     int remaining = mg_cf_int(props, CFSTR("TimeRemaining"));
@@ -464,10 +557,30 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
         }
     }
 
-    // 适配器额定功率
+    // 适配器额定功率 + PD 档位里支持的最大功率
     CFTypeRef ad = CFDictionaryGetValue(props, CFSTR("AdapterDetails"));
     if (ad && CFGetTypeID(ad) == CFDictionaryGetTypeID()) {
-        _adapterWatts = mg_cf_int((CFDictionaryRef)ad, CFSTR("Watts"));
+        CFDictionaryRef adDict = (CFDictionaryRef)ad;
+        _adapterWatts = mg_cf_int(adDict, CFSTR("Watts"));
+        _adapterMaxWatts = _adapterWatts;
+        CFTypeRef desc = CFDictionaryGetValue(adDict, CFSTR("Description"));
+        if (desc && CFGetTypeID(desc) == CFStringGetTypeID()) {
+            _adapterDesc = (__bridge NSString *)desc;
+        }
+        // UsbHvcMenu: [{MaxCurrent=mA, MaxVoltage=mV}, ...]，取 V×I 的最大值
+        CFTypeRef menu = CFDictionaryGetValue(adDict, CFSTR("UsbHvcMenu"));
+        if (menu && CFGetTypeID(menu) == CFArrayGetTypeID()) {
+            CFArrayRef arr = (CFArrayRef)menu;
+            for (CFIndex i = 0; i < CFArrayGetCount(arr); i++) {
+                CFTypeRef slot = CFArrayGetValueAtIndex(arr, i);
+                if (!slot || CFGetTypeID(slot) != CFDictionaryGetTypeID()) continue;
+                double mv = mg_cf_double((CFDictionaryRef)slot, CFSTR("MaxVoltage"));
+                double ma = mg_cf_double((CFDictionaryRef)slot, CFSTR("MaxCurrent"));
+                if (isnan(mv) || isnan(ma)) continue;
+                int w = (int)round(mv * ma / 1000000.0);
+                if (w > _adapterMaxWatts) _adapterMaxWatts = w;
+            }
+        }
     }
 
     CFTypeRef tele = CFDictionaryGetValue(props, CFSTR("PowerTelemetryData"));
@@ -813,6 +926,17 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
                       (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion];
     snap.uptimeSeconds = NSProcessInfo.processInfo.systemUptime;
 
+    char infoBuf[256] = {0};
+    size_t infoLen = sizeof(infoBuf);
+    if (sysctlbyname("kern.osrelease", infoBuf, &infoLen, NULL, 0) == 0) {
+        snap.kernelVersion = [NSString stringWithUTF8String:infoBuf] ?: @"—";
+    }
+    memset(infoBuf, 0, sizeof(infoBuf));
+    infoLen = sizeof(infoBuf);
+    if (sysctlbyname("hw.model", infoBuf, &infoLen, NULL, 0) == 0) {
+        snap.modelIdentifier = [NSString stringWithUTF8String:infoBuf] ?: @"—";
+    }
+
     double loads[3] = {0, 0, 0};
     if (getloadavg(loads, 3) == 3) {
         snap.load1 = loads[0];
@@ -841,6 +965,52 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
     snap.diskFree  = [attrs[NSFileSystemFreeSize] unsignedLongLongValue];
 }
 
+#pragma mark 挂载卷
+
+/// 枚举已挂载卷；同名（如 / 与 /System/Volumes/Data 都叫 Macintosh HD）只保留一个。
+static NSSet<NSString *> *MGHiddenVolumeNames(void) {
+    static NSSet *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = [NSSet setWithArray:@[@"System", @"Preboot", @"Recovery", @"VM",
+                                      @"Update", @"iSCPreboot", @"Hardware"]];
+    });
+    return names;
+}
+
+- (NSArray<MGVolumeInfo *> *)readVolumes {
+    NSArray<NSURL *> *urls = [[NSFileManager defaultManager]
+        mountedVolumeURLsIncludingResourceValuesForKeys:@[
+            NSURLVolumeNameKey, NSURLVolumeAvailableCapacityKey,
+            NSURLVolumeTotalCapacityKey, NSURLVolumeIsReadOnlyKey]
+        options:0];
+    if (!urls.count) return @[];
+
+    NSMutableArray<MGVolumeInfo *> *list = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSSet<NSString *> *hidden = MGHiddenVolumeNames();
+    for (NSURL *url in urls) {
+        NSDictionary *vals = [url resourceValuesForKeys:@[
+            NSURLVolumeNameKey, NSURLVolumeAvailableCapacityKey,
+            NSURLVolumeTotalCapacityKey, NSURLVolumeIsReadOnlyKey] error:nil];
+        if ([vals[NSURLVolumeIsReadOnlyKey] boolValue]) continue;
+        NSString *name = vals[NSURLVolumeNameKey] ?: url.lastPathComponent;
+        if (!name.length || [hidden containsObject:name] || [seen containsObject:name]) continue;
+        uint64_t total = [vals[NSURLVolumeTotalCapacityKey] unsignedLongLongValue];
+        if (!total) continue;
+        MGVolumeInfo *v = [[MGVolumeInfo alloc] init];
+        v.name = name;
+        v.totalBytes = total;
+        v.freeBytes = [vals[NSURLVolumeAvailableCapacityKey] unsignedLongLongValue];
+        [list addObject:v];
+        [seen addObject:name];
+    }
+    [list sortUsingComparator:^NSComparisonResult(MGVolumeInfo *a, MGVolumeInfo *b) {
+        return [a.name localizedStandardCompare:b.name];
+    }];
+    return list;
+}
+
 #pragma mark 进程
 
 - (NSArray<MGProcessInfo *> *)readTopProcesses {
@@ -853,6 +1023,7 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
     if (n <= 0) { free(pids); return @[]; }
 
     NSMutableArray<MGProcessInfo *> *list = [NSMutableArray arrayWithCapacity:n];
+    NSMutableArray<MGProcessInfo *> *cpuList = [NSMutableArray array];
     NSMutableDictionary<NSNumber *, NSNumber *> *times = [NSMutableDictionary dictionary];
 
     CFTimeInterval nowT = CACurrentMediaTime();
@@ -882,8 +1053,6 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
             }
         }
 
-        if (footprint < 20 * 1024 * 1024) continue;   // 20 MB 以下不进内存榜
-
         char nameBuf[256] = {0};
         proc_name(pid, nameBuf, sizeof(nameBuf));
         NSString *name = nameBuf[0] ? [NSString stringWithUTF8String:nameBuf] : nil;
@@ -893,12 +1062,15 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
         info.pid = pid;
         info.name = name;
         info.footprint = footprint;
-
         info.cpuPercent = pct;
-        if (pct > 0.05 && (!_busiest || pct > _busiest.cpuPercent)) {
-            _busiest = info;
+
+        // CPU 榜不受 20 MB 内存门槛影响：iStat 那种轻量高占用进程不能被漏掉
+        if (pct > 0.05) {
+            [cpuList addObject:info];
+            if (!_busiest || pct > _busiest.cpuPercent) _busiest = info;
         }
 
+        if (footprint < 20 * 1024 * 1024) continue;   // 20 MB 以下不进内存榜
         [list addObject:info];
     }
     free(pids);
@@ -908,6 +1080,14 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
         if (a.footprint < b.footprint) return NSOrderedDescending;
         return NSOrderedSame;
     }];
+
+    [cpuList sortUsingComparator:^NSComparisonResult(MGProcessInfo *a, MGProcessInfo *b) {
+        if (a.cpuPercent > b.cpuPercent) return NSOrderedAscending;
+        if (a.cpuPercent < b.cpuPercent) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    NSUInteger cpuKeep = MIN((NSUInteger)6, cpuList.count);
+    _cachedCPUProcesses = [cpuList subarrayWithRange:NSMakeRange(0, cpuKeep)];
 
     _prevProcTimes = times;
     _prevProcSampleTime = nowT;
@@ -968,3 +1148,48 @@ static double mg_cf_double(CFDictionaryRef dict, CFStringRef key) {
 }
 
 @end
+
+// 命令行诊断：把系统口径与三个容量字段并排列出来，便于跨机核对。
+void MGPrintBatteryProbe(void) {
+    printf("=== MonitorGent 电池读数诊断 ===\n");
+    MGSampler *sampler = [[MGSampler alloc] init];
+    MGSnapshot *snap = [sampler sampleOnce];
+    MGBattery b = snap.battery;
+
+    printf("App 采用健康度 : %s\n",
+           isnan(b.healthPercent) ? "—" : [[NSString stringWithFormat:@"%.1f%%", b.healthPercent] UTF8String]);
+    printf("设计容量       : %d mAh\n", b.designCapacity);
+    printf("最大容量(raw)  : %d mAh  → %s\n", b.rawMaxCapacity,
+           (b.designCapacity > 0 && b.rawMaxCapacity > 0)
+               ? [[NSString stringWithFormat:@"%.1f%%",
+                   (double)b.rawMaxCapacity / b.designCapacity * 100.0] UTF8String] : "—");
+    printf("macOS 容量     : %d mAh  → %s\n", b.nominalCapacity,
+           (b.designCapacity > 0 && b.nominalCapacity > 0)
+               ? [[NSString stringWithFormat:@"%.1f%%",
+                   (double)b.nominalCapacity / b.designCapacity * 100.0] UTF8String] : "—");
+    printf("循环次数       : %d\n", b.cycleCount);
+    printf("系统电量       : %d%%\n", b.percent);
+    printf("硬件电量       : %s\n",
+           isnan(b.hardwarePercent) ? "—"
+               : [[NSString stringWithFormat:@"%.1f%% (%d/%d mAh)",
+                   b.hardwarePercent, b.currentCapacity, b.rawMaxCapacity] UTF8String]);
+
+    CFTypeRef blob = IOPSCopyPowerSourcesInfo();
+    if (blob) {
+        CFArrayRef list = IOPSCopyPowerSourcesList(blob);
+        for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+            CFTypeRef src = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, i));
+            if (!src || CFGetTypeID(src) != CFDictionaryGetTypeID()) continue;
+            CFTypeRef cap = CFDictionaryGetValue((CFDictionaryRef)src, CFSTR("Max Capacity"));
+            CFTypeRef health = CFDictionaryGetValue((CFDictionaryRef)src, CFSTR("BatteryHealth"));
+            printf("IOPS Max Capacity: %s\n", cap ? [[NSString stringWithFormat:@"%@", (__bridge id)cap] UTF8String] : "—");
+            printf("IOPS BatteryHealth: %s\n", health ? [[NSString stringWithFormat:@"%@", (__bridge id)health] UTF8String] : "—");
+        }
+        if (list) CFRelease(list);
+        CFRelease(blob);
+    }
+    printf("适配器额定   : %d W\n", snap.adapterWatts);
+    printf("适配器 PD 上限: %d W (%s)\n", snap.adapterMaxWatts,
+           snap.adapterDesc.length ? [snap.adapterDesc UTF8String] : "—");
+    printf("============================\n");
+}

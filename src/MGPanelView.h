@@ -43,6 +43,10 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 采样间隔（秒）。趋势图的滚动速度按它来，保证两次采样之间一直在滑。
 @property (nonatomic) NSTimeInterval refreshInterval;
 
+/// 宿主给的最大可用高度（屏幕可见区减边距）。0 = 不限制（离屏渲染用）。
+/// 超限时自动减少「逐点温度」行数，避免面板过高把顶部页签挤出屏幕。
+@property (nonatomic) CGFloat maxHeight;
+
 /// 当前页；切换后视图高度会变，通过 onLayoutChanged 通知宿主重设 popover 尺寸
 @property (nonatomic) MGPage page;
 @property (nonatomic, copy, nullable) void (^onLayoutChanged)(void);

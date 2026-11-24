@@ -301,7 +301,13 @@ static const CGFloat kMGStatusIconSize = 16;
 }
 
 - (void)resizePanelToFit {
+    // 屏幕可见区（已扣菜单栏和 Dock）再留 24pt 余量，保证 popover 顶部页签不被挤出去
+    NSScreen *screen = _statusItem.button.window.screen ?: [NSScreen mainScreen];
+    CGFloat maxH = screen.visibleFrame.size.height - 24.0;
+    _panelView.maxHeight = maxH > 200 ? maxH : 0;
+
     NSSize size = [_panelView fittingSizeForSnapshot:_lastSnapshot];
+    size.height = MIN(size.height, _panelView.maxHeight > 0 ? _panelView.maxHeight : CGFLOAT_MAX);
     NSView *container = _panelView.superview;
     if (container) {
         NSRect cf = container.frame;

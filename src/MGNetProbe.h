@@ -15,6 +15,10 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MGNetInfo : NSObject
 @property (nonatomic, copy, nullable) NSString *publicIP;
 @property (nonatomic, copy, nullable) NSString *localIP;
+/// 当前 Wi-Fi SSID（CoreWLAN，取不到为 nil）
+@property (nonatomic, copy, nullable) NSString *wifiSSID;
+/// 公网 IP 所属国家/地区两位码（ipinfo JSON，取不到为 nil）
+@property (nonatomic, copy, nullable) NSString *publicIPCountry;
 @property (nonatomic) double pingMs;      // 指数平滑后的往返延迟，NAN 表示未知
 @property (nonatomic) double pingLatestMs;
 @property (nonatomic, copy) NSString *pingHost;

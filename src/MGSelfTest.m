@@ -112,7 +112,10 @@ int MGMainSelfTest(void) {
 
         printf("\n[网络 / 磁盘]\n");
         printf("  本地 IP        %s\n", s.localIP.length ? s.localIP.UTF8String : "—");
-        printf("  公网 IP        %s\n", s.publicIP.length ? s.publicIP.UTF8String : "（未取到）");
+        printf("  公网 IP        %s %s\n",
+               s.publicIP.length ? s.publicIP.UTF8String : "（未取到）",
+               s.publicIPCountry.length ? s.publicIPCountry.UTF8String : "");
+        printf("  Wi-Fi          %s\n", s.wifiSSID.length ? s.wifiSSID.UTF8String : "—");
         MGPrint(s.pingMs, "ms", "延迟", 1);
         printf("  网络           下载 %.1f KB/s  上传 %.1f KB/s\n",
                s.net.downBps / 1024.0, s.net.upBps / 1024.0);
@@ -128,11 +131,25 @@ int MGMainSelfTest(void) {
         printf("  进程数         %d\n", s.processCount);
         printf("  系统盘         %.1f GB 可用 / 共 %.1f GB\n",
                s.diskFree / 1073741824.0, s.diskTotal / 1073741824.0);
+        printf("  挂载卷         %lu 个（逐点温度 %lu 个）\n",
+               (unsigned long)s.volumes.count, (unsigned long)s.tempReadings.count);
+        for (MGVolumeInfo *v in s.volumes) {
+            printf("    %-20s %.1f GB 可用 / %.1f GB\n", v.name.UTF8String ?: "—",
+                   v.freeBytes / 1073741824.0, v.totalBytes / 1073741824.0);
+        }
 
-        printf("\n[进程 Top 5]\n");
+        printf("\n[进程 Top 5（内存）]\n");
         NSUInteger shown = MIN((NSUInteger)5, s.topProcesses.count);
         for (NSUInteger i = 0; i < shown; i++) {
             MGProcessInfo *p = s.topProcesses[i];
+            printf("  %-32s %7.1f MB  %5.1f%%\n", p.name.UTF8String,
+                   p.footprint / 1048576.0, p.cpuPercent);
+        }
+
+        printf("\n[进程 Top 5（CPU）]\n");
+        NSUInteger cpuShown = MIN((NSUInteger)5, s.topCPUProcesses.count);
+        for (NSUInteger i = 0; i < cpuShown; i++) {
+            MGProcessInfo *p = s.topCPUProcesses[i];
             printf("  %-32s %7.1f MB  %5.1f%%\n", p.name.UTF8String,
                    p.footprint / 1048576.0, p.cpuPercent);
         }
@@ -174,6 +191,8 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
         NSMutableArray<NSNumber *> *power = [NSMutableArray array];
         NSMutableArray<NSNumber *> *temp = [NSMutableArray array];
         NSMutableArray<NSNumber *> *mem = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *cpuUser = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *cpuSystem = [NSMutableArray array];
         NSMutableArray<NSNumber *> *netDown = [NSMutableArray array];
         NSMutableArray<NSNumber *> *netUp = [NSMutableArray array];
         NSMutableArray<NSNumber *> *diskRead = [NSMutableArray array];
@@ -195,6 +214,8 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
             [power addObject:@(MAX(0.4, w))];
             [temp addObject:@(cpuT - (60 - i) * 0.12 + sin(i * 0.3) * 1.4)];
             [mem addObject:@(usedPct - (60 - i) * 0.0009)];
+            [cpuUser addObject:@(0.18 + 0.12 * fabs(sin(i * 0.19)))];
+            [cpuSystem addObject:@(0.05 + 0.06 * fabs(sin(i * 0.31 + 1.0)))];
 
             double burst = (i % 17 < 3) ? 2.4 : 1.0;
             [netDown addObject:@(netBase * burst * (0.55 + 0.45 * fabs(sin(i * 0.17))))];
@@ -208,6 +229,8 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
         panel.powerHistory = power;
         panel.tempHistory = temp;
         panel.memoryHistory = mem;
+        panel.cpuUserHistory = cpuUser;
+        panel.cpuSystemHistory = cpuSystem;
         panel.netDownHistory = netDown;
         panel.netUpHistory = netUp;
         panel.diskReadHistory = diskRead;

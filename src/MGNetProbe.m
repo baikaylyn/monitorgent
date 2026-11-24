@@ -4,6 +4,7 @@
 //
 
 #import "MGNetProbe.h"
+#import <CoreWLAN/CoreWLAN.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -17,6 +18,7 @@
 
 static NSString *const kMGCachedIPKey = @"MGPublicIP";
 static NSString *const kMGCachedIPDateKey = @"MGPublicIPDate";
+static NSString *const kMGCachedCountryKey = @"MGPublicIPCountry";
 
 @implementation MGNetInfo
 - (instancetype)init {
@@ -110,6 +112,7 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
     NSUInteger _pingCount;
     NSUInteger _pingSent;
     NSUInteger _pingLost;
+    NSUInteger _tickCount;
     BOOL _running;
 
     MGNetInfo *_info;
@@ -130,9 +133,12 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
         cfg.HTTPAdditionalHeaders = @{@"User-Agent": @"MonitorGent/0.4"};
         _session = [NSURLSession sessionWithConfiguration:cfg];
 
-        NSString *cached = [[NSUserDefaults standardUserDefaults] stringForKey:kMGCachedIPKey];
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSString *cached = [d stringForKey:kMGCachedIPKey];
         if (cached.length) _info.publicIP = cached;
-        NSDate *cachedAt = [[NSUserDefaults standardUserDefaults] objectForKey:kMGCachedIPDateKey];
+        NSString *cachedCountry = [d stringForKey:kMGCachedCountryKey];
+        if (cachedCountry.length) _info.publicIPCountry = cachedCountry;
+        NSDate *cachedAt = [d objectForKey:kMGCachedIPDateKey];
         if (cachedAt) _lastIPFetch = cachedAt.timeIntervalSince1970;
     }
     return self;
@@ -143,6 +149,8 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
         MGNetInfo *copy = [[MGNetInfo alloc] init];
         copy.publicIP = _info.publicIP;
         copy.localIP = _info.localIP;
+        copy.wifiSSID = _info.wifiSSID;
+        copy.publicIPCountry = _info.publicIPCountry;
         copy.pingMs = _info.pingMs;
         copy.pingLatestMs = _info.pingLatestMs;
         copy.pingHost = _info.pingHost;
@@ -158,6 +166,7 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
     _running = YES;
 
     _info.localIP = [self readLocalIP];
+    [self refreshWiFiSSID];
 
     // 延迟：每 2 秒一个回包，够用又不至于太吵
     _pingTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
@@ -186,6 +195,9 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
 }
 
 - (void)pingTick {
+    // SSID 30 秒刷一次：CoreWLAN 调用不重，但没必要每秒都问
+    if (++_tickCount % 15 == 0) [self refreshWiFiSSID];
+
     NSString *host = _info.pingHost;
     uint16_t seq = (uint16_t)(++_pingCount);
     double ms = MGPingOnce(host.UTF8String, 900, seq);
@@ -217,6 +229,21 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
             if (_pingLost > 20) _pingLost = 20;
         }
         _info.pingLoss = _pingSent > 0 ? (double)_pingLost / (double)_pingSent : 0;
+    }
+}
+
+#pragma mark Wi-Fi SSID
+
+- (void)refreshWiFiSSID {
+    NSString *ssid = nil;
+    @try {
+        CWInterface *iface = [CWWiFiClient sharedWiFiClient].interface;
+        ssid = iface.ssid;
+    } @catch (NSException *e) {
+        ssid = nil;   // 权限未授权 / 无 Wi-Fi 硬件时不要崩
+    }
+    @synchronized (self) {
+        _info.wifiSSID = ssid.length ? ssid : nil;
     }
 }
 
@@ -254,6 +281,7 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
     _fetchingIP = YES;
     // 顺序按国内可达性排：ipinfo / ifconfig.me / oray 实测可用，ipify 兜底
     NSArray<NSString *> *endpoints = @[
+        @"https://ipinfo.io/json",   // 同一请求顺便拿国家码，供面板显示国旗
         @"https://ipinfo.io/ip",
         @"https://ifconfig.me/ip",
         @"https://ddns.oray.com/checkip",
@@ -271,17 +299,21 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
     NSURLSessionDataTask *task = [_session dataTaskWithURL:url
                                          completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         NSString *ip = nil;
+        NSString *country = nil;
         if (data.length && !err) {
             NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             ip = [self extractIP:text];
+            country = [self extractCountry:text];
         }
         if (ip.length) {
             @synchronized (self) {
                 self->_info.publicIP = ip;
+                if (country.length == 2) self->_info.publicIPCountry = country;
             }
             self->_lastIPFetch = [NSDate date].timeIntervalSince1970;
             NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
             [d setObject:ip forKey:kMGCachedIPKey];
+            if (country.length == 2) [d setObject:country forKey:kMGCachedCountryKey];
             [d setObject:[NSDate date] forKey:kMGCachedIPDateKey];
             self->_fetchingIP = NO;
         } else {
@@ -289,6 +321,20 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
         }
     }];
     [task resume];
+}
+
+/// 从 ipinfo JSON 里取两位国家码；纯文本接口返回 nil，不影响 IP 解析。
+- (NSString *)extractCountry:(NSString *)text {
+    if (!text.length) return nil;
+    NSRegularExpression *re = [NSRegularExpression
+        regularExpressionWithPattern:@"\"country\"\\s*:\\s*\"([A-Za-z]{2})\""
+                             options:0 error:NULL];
+    NSTextCheckingResult *m = [re firstMatchInString:text options:0
+                                              range:NSMakeRange(0, text.length)];
+    if (m && m.numberOfRanges > 1) {
+        return [[text substringWithRange:[m rangeAtIndex:1]] uppercaseString];
+    }
+    return nil;
 }
 
 - (NSString *)extractIP:(NSString *)text {

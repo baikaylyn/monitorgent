@@ -24,6 +24,7 @@ clang -fobjc-arc -O2 -Wall \
       -framework CoreFoundation \
       -framework QuartzCore \
       -framework ServiceManagement \
+      -framework CoreWLAN \
       src/*.m \
       -o build/MonitorGent
 echo "   build/MonitorGent"

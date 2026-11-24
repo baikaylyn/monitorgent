@@ -95,7 +95,8 @@ typedef struct {
     double chargeW;           // 电池净功率 W（PowerTelemetryData.BatteryPower，正=充入、负=放出）
     double inputW;            // 适配器实际输入功率 W（PowerTelemetryData.SystemPowerIn）
     double temperatureC;
-    double healthPercent;     // 实测满容量 / 设计容量
+    double healthPercent;     // 系统口径健康度（IOPowerSources Max Capacity）
+    double hardwarePercent;   // 硬件电量：AppleRawCurrentCapacity / AppleRawMaxCapacity
     int cycleCount;
     int designCycleCount;
     int designCapacity;       // mAh
@@ -137,6 +138,21 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 @property (nonatomic, strong, nullable) NSImage *icon;
 @end
 
+#pragma mark - 挂载卷 / 单个温度读数
+
+@interface MGVolumeInfo : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic) uint64_t freeBytes;
+@property (nonatomic) uint64_t totalBytes;
+@end
+
+@interface MGTempReading : NSObject
+@property (nonatomic, copy) NSString *key;      // SMC key，如 Tp01
+@property (nonatomic, copy) NSString *label;    // 可读名，如「CPU 性能核心 1」
+@property (nonatomic) int group;                // 与 MGTemps 同序
+@property (nonatomic) double value;             // °C，NAN = 读不到
+@end
+
 #pragma mark - 快照
 
 @interface MGSnapshot : NSObject
@@ -163,7 +179,9 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 
 /// 网络
 @property (nonatomic, copy, nullable) NSString *publicIP;
+@property (nonatomic, copy, nullable) NSString *publicIPCountry;  // 两位码，用于国旗
 @property (nonatomic, copy, nullable) NSString *localIP;
+@property (nonatomic, copy, nullable) NSString *wifiSSID;
 @property (nonatomic) double pingMs;                     // 平滑后的延迟
 @property (nonatomic) double pingLoss;                   // 0…1
 
@@ -174,6 +192,15 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 
 /// 按物理内存排序的进程
 @property (nonatomic, copy) NSArray<MGProcessInfo *> *topProcesses;
+
+/// 按 CPU 占用排序的进程（不受 20 MB 内存门槛影响）
+@property (nonatomic, copy) NSArray<MGProcessInfo *> *topCPUProcesses;
+
+/// 挂载卷（系统盘 + 外置盘），每项含可用 / 总容量
+@property (nonatomic, copy) NSArray<MGVolumeInfo *> *volumes;
+
+/// 逐个 SMC 温度 key 的读数（面板「逐点温度」用，分组统计不丢）
+@property (nonatomic, copy) NSArray<MGTempReading *> *tempReadings;
 
 /// CPU 占用最高的进程（系统不开放每进程能耗，用它当功耗代理）
 @property (nonatomic, strong, nullable) MGProcessInfo *busiestProcess;
@@ -188,6 +215,8 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 @property (nonatomic) double load5;
 @property (nonatomic) double load15;
 @property (nonatomic) int processCount;
+@property (nonatomic, copy) NSString *kernelVersion;
+@property (nonatomic, copy) NSString *modelIdentifier;
 
 /// 系统盘容量
 @property (nonatomic) uint64_t diskFree;
@@ -200,6 +229,9 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 /// 电池序列号、适配器额定功率、低电量模式
 @property (nonatomic, copy, nullable) NSString *batterySerial;
 @property (nonatomic) int adapterWatts;
+/// 适配器支持的最大功率（从 AdapterDetails.UsbHvcMenu 的 V×I 推导）
+@property (nonatomic) int adapterMaxWatts;
+@property (nonatomic, copy) NSString *adapterDesc;
 @property (nonatomic) BOOL lowPowerMode;
 
 @end

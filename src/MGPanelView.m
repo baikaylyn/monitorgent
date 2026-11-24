@@ -543,7 +543,9 @@ static void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor * 
 }
 
 /// 迷你面积图：淡网格 + 渐变填充 + 亮线 + 末端点
-static void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
+/// fixedMax > 0 时按 0…fixedMax 固定纵轴（叠加多序列必须用同一把尺子）
+static void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
+                                  double fixedMax) {
     if (rect.size.width < 10 || rect.size.height < 10) return;
 
     // 整段曲线随相位左移：新样本从右边缘滑入，旧点向左推出，画面永远在动
@@ -570,17 +572,23 @@ static void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *c
         return;
     }
 
-    double minV = pts.firstObject.doubleValue, maxV = minV;
-    for (NSNumber *n in pts) {
-        double v = n.doubleValue;
-        if (v < minV) minV = v;
-        if (v > maxV) maxV = v;
+    double minV, maxV;
+    if (fixedMax > 0) {
+        minV = 0;
+        maxV = fixedMax;
+    } else {
+        minV = pts.firstObject.doubleValue, maxV = minV;
+        for (NSNumber *n in pts) {
+            double v = n.doubleValue;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+        if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
+        double padV = (maxV - minV) * 0.2;
+        minV -= padV;
+        maxV += padV;
+        if (minV < 0) minV = 0;
     }
-    if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
-    double padV = (maxV - minV) * 0.2;
-    minV -= padV;
-    maxV += padV;
-    if (minV < 0) minV = 0;
 
     CGFloat stepX = rect.size.width / (CGFloat)(pts.count - 1);
     NSUInteger n = pts.count;
@@ -671,6 +679,21 @@ static void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *c
 
     [NSGraphicsContext restoreGraphicsState];
     free(xy);
+}
+
+static void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
+    MGDrawSparklineScaled(values, rect, color, 0);
+}
+
+/// 国家码徽章：emoji 国旗在离屏渲染里会落成方框，改用两字母胶囊，任何环境都可读
+static void MGDrawCountryBadge(NSString *code, NSPoint p) {
+    if (code.length != 2) return;
+    NSRect r = NSMakeRect(p.x, p.y, 20, 13);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:3 yRadius:3];
+    [[NSColor colorWithWhite:1.0 alpha:0.13] setFill];
+    [bp fill];
+    MGDrawText([code uppercaseString], r, 9, [NSColor labelColor],
+               NSFontWeightMedium, NSTextAlignmentCenter, NO);
 }
 
 #pragma mark - 格式化
@@ -880,6 +903,14 @@ static NSString *MGUptime(double seconds) {
     return [NSString stringWithFormat:@"%d 分钟", mins];
 }
 
+/// 当前供电状态：区分「电池供电 / 适配器供电 / 适配器顺便给电池充电」
+static NSString *MGPowerStateText(MGSnapshot *s) {
+    if (!s.battery.external && !s.power.onAC) return @"电池供电中";
+    if (s.battery.charging) return @"适配器供电中·充电";
+    if (s.battery.fullyCharged) return @"仅适配器供电·已充满";
+    return @"仅适配器供电";
+}
+
 static NSString *MGRate(double bps) {
     if (isnan(bps) || bps < 0) return @"—";
     if (bps < 1) return @"0 B/s";
@@ -932,6 +963,8 @@ static NSString *MGRate(double bps) {
         _powerHistory = @[];
         _tempHistory = @[];
         _memoryHistory = @[];
+        _cpuUserHistory = @[];
+        _cpuSystemHistory = @[];
         _netDownHistory = @[];
         _netUpHistory = @[];
         _diskReadHistory = @[];
@@ -988,6 +1021,8 @@ static NSString *MGRate(double bps) {
 - (void)setPowerHistory:(NSArray<NSNumber *> *)v     { _powerHistory = [v copy];      [self setNeedsDisplay:YES]; }
 - (void)setTempHistory:(NSArray<NSNumber *> *)v      { _tempHistory = [v copy];       [self setNeedsDisplay:YES]; }
 - (void)setMemoryHistory:(NSArray<NSNumber *> *)v    { _memoryHistory = [v copy];     [self setNeedsDisplay:YES]; }
+- (void)setCpuUserHistory:(NSArray<NSNumber *> *)v    { _cpuUserHistory = [v copy];    [self setNeedsDisplay:YES]; }
+- (void)setCpuSystemHistory:(NSArray<NSNumber *> *)v  { _cpuSystemHistory = [v copy];  [self setNeedsDisplay:YES]; }
 - (void)setNetDownHistory:(NSArray<NSNumber *> *)v   { _netDownHistory = [v copy];    [self setNeedsDisplay:YES]; }
 - (void)setNetUpHistory:(NSArray<NSNumber *> *)v     { _netUpHistory = [v copy];      [self setNeedsDisplay:YES]; }
 - (void)setDiskReadHistory:(NSArray<NSNumber *> *)v  { _diskReadHistory = [v copy];   [self setNeedsDisplay:YES]; }
@@ -1105,6 +1140,9 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
     d.coreUser = src.coreUser;
     d.coreSystem = src.coreSystem;
     d.topProcesses = src.topProcesses;
+    d.topCPUProcesses = src.topCPUProcesses;
+    d.volumes = src.volumes;
+    d.tempReadings = src.tempReadings;
     d.tempStats = src.tempStats;
     d.osVersion = src.osVersion;
     d.uptimeSeconds = src.uptimeSeconds;
@@ -1112,7 +1150,14 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
     d.load5 = src.load5;
     d.load15 = src.load15;
     d.processCount = src.processCount;
+    d.kernelVersion = src.kernelVersion;
+    d.modelIdentifier = src.modelIdentifier;
+    d.adapterWatts = src.adapterWatts;
+    d.adapterMaxWatts = src.adapterMaxWatts;
+    d.adapterDesc = src.adapterDesc;
     d.publicIP = src.publicIP;
+    d.publicIPCountry = src.publicIPCountry;
+    d.wifiSSID = src.wifiSSID;
     d.localIP = src.localIP;
     d.pingLoss = src.pingLoss;
     d.gpuCoreCount = src.gpuCoreCount;
@@ -1935,9 +1980,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     // ---------- CPU 频率 + 每核 ----------
     {
         NSString *key = @"ov.cpu";
-        const CGFloat titleH = 18, freqH = 30, chartH = 54;
+        const CGFloat titleH = 18, freqH = 30, chartH = 54, sparkH = 34;
         CGFloat extra = [self hoverExtraForCard:key cells:6];
-        CGFloat cardH = kMGCardPad + titleH + freqH + chartH + kMGCardPad + extra;
+        CGFloat cardH = kMGCardPad + titleH + freqH + chartH + sparkH + kMGCardPad + extra;
 
         CGFloat cardTop = y;
         if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
@@ -2023,6 +2068,15 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             }
         }
         cy += chartH;
+
+        // CPU 负载趋势：用户 / 系统共用 0…100% 纵轴，避免两条曲线各缩放后误导
+        if (draw) {
+            MGDrawSparklineScaled(self.cpuSystemHistory, NSMakeRect(x0 + kMGCardPad, cy, innerW, sparkH),
+                                  MGAccentSystem(), 1.0);
+            MGDrawSparklineScaled(self.cpuUserHistory, NSMakeRect(x0 + kMGCardPad, cy, innerW, sparkH),
+                                  MGAccentMem(), 1.0);
+        }
+        cy += sparkH;
 
         // 悬停详情：空闲/最低核心、最忙核心、集群峰值频率
         if ([self isCardHovered:key] && draw && s) {
@@ -2115,6 +2169,98 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                     : [NSString stringWithFormat:@"%.0f Hz", s.displayHz]],
                 @[@"显存余量", memLeft],
                 @[@"已分配", s.gpuMemAllocated ? MGBytesShort((double)s.gpuMemAllocated) : @"—"],
+            ];
+            [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
+                               x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
+        }
+
+        y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 进程 CPU 排行 ----------
+    {
+        NSString *key = @"ov.cpu.procs";
+        NSArray<MGProcessInfo *> *procs = s.topCPUProcesses ?: @[];
+        const CGFloat titleH = 18, rowH = 27;
+        CGFloat extra = [self hoverExtraForCard:key cells:4];
+        CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)procs.count)
+                      + kMGCardPad + extra;
+
+        CGFloat cardTop = y;
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:key rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentWarm()];
+        CGFloat cy = cardTop + kMGCardPad;
+
+        if (draw) {
+            MGDrawText(@"CPU 占用排行", NSMakeRect(x0 + kMGCardPad, cy, 160, 14), 10.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            MGDrawText(@"% · 内存", NSMakeRect(x0 + cw - kMGCardPad - 100, cy, 100, 14), 10,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+        }
+        cy += titleH;
+
+        double maxCPU = 0;
+        for (MGProcessInfo *p in procs) maxCPU = MAX(maxCPU, p.cpuPercent);
+
+        if (!procs.count && draw) {
+            MGDrawText(@"等待采样…", NSMakeRect(x0 + kMGCardPad, cy + 4, innerW, 16), 10,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
+        }
+
+        for (NSUInteger i = 0; i < procs.count; i++) {
+            MGProcessInfo *p = procs[i];
+            CGFloat ry = cy + rowH * i;
+            if (!draw) continue;
+
+            if (maxCPU > 0) {
+                double f = p.cpuPercent / maxCPU;
+                NSRect band = NSMakeRect(x0 + kMGCardPad, ry + 2,
+                                         MAX((innerW - 2) * f, 2), rowH - 4);
+                [[MGAccentWarm() colorWithAlphaComponent:0.10] setFill];
+                NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:band
+                                                                  xRadius:5 yRadius:5];
+                [bp fill];
+            }
+
+            NSRect iconRect = NSMakeRect(x0 + kMGCardPad, ry + 4, 16, 16);
+            if (p.icon) {
+                [p.icon drawInRect:iconRect fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver fraction:1.0];
+            } else {
+                NSBezierPath *ph = [NSBezierPath bezierPathWithRoundedRect:iconRect
+                                                                  xRadius:4 yRadius:4];
+                [MGTrackFill() setFill];
+                [ph fill];
+                NSString *initial = p.name.length ? [p.name substringToIndex:1] : @"?";
+                MGDrawText(initial, iconRect, 8.5, tertiary,
+                           NSFontWeightMedium, NSTextAlignmentCenter, NO);
+            }
+
+            CGFloat valueW = 62, memW = 52;
+            CGFloat nameW = innerW - 16 - 8 - valueW - memW - 12;
+            MGDrawText(p.name, NSMakeRect(x0 + kMGCardPad + 24, ry + 5, nameW, 15), 11,
+                       [NSColor labelColor], NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            NSString *cpu = p.cpuPercent < 10
+                ? [NSString stringWithFormat:@"%.1f%%", p.cpuPercent]
+                : [NSString stringWithFormat:@"%.0f%%", p.cpuPercent];
+            MGDrawText(cpu, NSMakeRect(x0 + cw - kMGCardPad - valueW - memW, ry + 5, valueW - 6, 15),
+                       10, p.cpuPercent >= 50 ? MGAccentWarm() : secondary,
+                       NSFontWeightMedium, NSTextAlignmentRight, YES);
+            MGDrawText(MGBytesShort((double)p.footprint),
+                       NSMakeRect(x0 + cw - kMGCardPad - memW, ry + 5, memW, 15), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, YES);
+        }
+        cy += rowH * MAX((CGFloat)1, (CGFloat)procs.count);
+
+        if ([self isCardHovered:key] && draw && s) {
+            double sum = 0;
+            for (MGProcessInfo *p in procs) sum += p.cpuPercent;
+            NSArray *cells = @[
+                @[@"上榜合计", procs.count ? [NSString stringWithFormat:@"%.0f%%", sum] : @"—"],
+                @[@"进程总数", [NSString stringWithFormat:@"%d", s.processCount]],
+                @[@"最忙进程", procs.count ? procs[0].name : @"—"],
+                @[@"系统负载", isnan(s.load1) ? @"—"
+                    : [NSString stringWithFormat:@"%.2f", s.load1]],
             ];
             [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
                                x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
@@ -2398,7 +2544,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     {
         NSString *key = @"bat.rings";
         const CGFloat ringH = 96;
-        CGFloat extra = [self hoverExtraForCard:key cells:4];
+        CGFloat extra = [self hoverExtraForCard:key cells:6];
         CGFloat cardH = kMGCardPad + ringH + kMGCardPad + extra;
 
         CGFloat cardTop = y;
@@ -2412,7 +2558,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                                : (s.battery.percent <= 20 ? MGAccentDanger() : MGAccentBatt());
             MGDrawRing(NSMakeRect(x0 + kMGCardPad, cy, ringW - 10, ringH),
                        s.battery.percent / 100.0, battColor,
-                       [NSString stringWithFormat:@"%d%%", s.battery.percent], @"电量");
+                       [NSString stringWithFormat:@"%d%%", s.battery.percent], @"系统电量");
             double health = isnan(s.battery.healthPercent) ? 0 : s.battery.healthPercent / 100.0;
             MGDrawRing(NSMakeRect(x0 + kMGCardPad + ringW, cy, ringW - 10, ringH),
                        MIN(1.0, health), MGAccentViolet(),
@@ -2421,7 +2567,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                        @"健康度");
         }
 
-        // 悬停详情：温度、循环、预计剩余/充满时间、供电状态
+        // 悬停详情：系统/硬件双电量、温度、循环、预计剩余/充满时间、供电状态
         if ([self isCardHovered:key] && draw) {
             NSString *remain = @"—";
             if (s.battery.charging) {
@@ -2435,6 +2581,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                             : (s.battery.fullyCharged ? @"已充满"
                             : (s.battery.external ? @"已接电源" : @"使用电池"));
             NSArray *cells = @[
+                @[@"系统电量", [NSString stringWithFormat:@"%d%%", s.battery.percent]],
+                @[@"硬件电量", isnan(s.battery.hardwarePercent) ? @"—"
+                    : [NSString stringWithFormat:@"%.0f%%", s.battery.hardwarePercent]],
                 @[@"电池温度", isnan(s.battery.temperatureC) ? @"—"
                     : [NSString stringWithFormat:@"%.1f°C", s.battery.temperatureC],
                   isnan(s.battery.temperatureC) ? tertiary : MGTempColor(s.battery.temperatureC)],
@@ -2482,9 +2631,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(cardTitle, NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            NSString *state = charging ? @"充电中"
-                            : (s.battery.fullyCharged ? @"已充满"
-                            : (onAC ? @"已接电源" : @"使用电池"));
+            NSString *state = MGPowerStateText(s);
             MGDrawText(state, NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 10,
                        charging ? MGAccentBatt() : tertiary,
                        NSFontWeightRegular, NSTextAlignmentRight, NO);
@@ -2561,9 +2708,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     // ---------- 容量 ----------
     {
         NSString *key = @"bat.cap";
-        const CGFloat titleH = 18, rowH = 21, barRowH = 20;
-        CGFloat extra = [self hoverExtraForCard:key cells:4];
-        CGFloat cardH = kMGCardPad + titleH + rowH * 3 + barRowH + kMGCardPad + extra;
+        const CGFloat titleH = 18, rowH = 21, barRowH = 36;
+        CGFloat extra = [self hoverExtraForCard:key cells:6];
+        CGFloat cardH = kMGCardPad + titleH + rowH * 5 + barRowH + kMGCardPad + extra;
 
         CGFloat cardTop = y;
         if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
@@ -2573,15 +2720,18 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(@"容量", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(s.battery.rawMaxCapacity > 0 && s.battery.designCapacity > 0
-                       ? [NSString stringWithFormat:@"满充 %.0f%%",
-                          (double)s.battery.rawMaxCapacity / s.battery.designCapacity * 100]
+            MGDrawText(!isnan(s.battery.healthPercent)
+                       ? [NSString stringWithFormat:@"健康 %.0f%%", s.battery.healthPercent]
                        : @"", NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 10, tertiary,
                        NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += titleH;
 
         NSArray *rows = @[
+            @[@"系统电量", [NSString stringWithFormat:@"%d%%", s.battery.percent]],
+            @[@"硬件电量", isnan(s.battery.hardwarePercent) ? @"—"
+                : [NSString stringWithFormat:@"%.0f%% · %d mAh",
+                   s.battery.hardwarePercent, s.battery.currentCapacity]],
             @[@"设计容量", [NSString stringWithFormat:@"%d mAh", s.battery.designCapacity]],
             @[@"最大容量", [NSString stringWithFormat:@"%d mAh", s.battery.rawMaxCapacity]],
             @[@"macOS 容量", s.battery.nominalCapacity > 0
@@ -2595,7 +2745,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             MGDrawText(rows[i][1], NSMakeRect(x0 + cw - kMGCardPad - 160, ry + 3, 160, 14), 11,
                        primary, NSFontWeightMedium, NSTextAlignmentRight, YES);
         }
-        cy += rowH * 3;
+        cy += rowH * 5;
 
         // 循环次数 + 占用设计寿命的比例
         if (draw) {
@@ -2611,20 +2761,28 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 ? (double)s.battery.cycleCount / s.battery.designCycleCount : 0;
             MGDrawBar(NSMakeRect(x0 + kMGCardPad, cy + 15, innerW, 4), frac,
                       frac > 0.8 ? MGAccentWarm() : MGAccentBatt());
+            MGDrawText(@"系统口径 = 系统设置显示值；raw 为电芯实时估算，略有差异正常",
+                       NSMakeRect(x0 + kMGCardPad, cy + 23, innerW, 12), 9, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
         }
         cy += barRowH;
 
-        // 悬停详情：健康度、满充比、寿命消耗、当前容量
+        // 悬停详情：把三种口径并排摊开，标注推荐值，差异自己看得见
         if ([self isCardHovered:key] && draw) {
             double health = s.battery.healthPercent;
-            double fullRatio = (s.battery.designCapacity > 0)
+            double rawRatio = (s.battery.designCapacity > 0)
                 ? (double)s.battery.rawMaxCapacity / s.battery.designCapacity * 100.0 : NAN;
+            double nominalRatio = (s.battery.designCapacity > 0 && s.battery.nominalCapacity > 0)
+                ? (double)s.battery.nominalCapacity / s.battery.designCapacity * 100.0 : NAN;
             double cycleUse = s.battery.designCycleCount > 0
                 ? (double)s.battery.cycleCount / s.battery.designCycleCount * 100.0 : NAN;
             NSArray *cells = @[
-                @[@"健康度", isnan(health) ? @"—" : [NSString stringWithFormat:@"%.0f%%", health],
+                @[@"系统健康度", isnan(health) ? @"—" : [NSString stringWithFormat:@"%.0f%%", health],
                   isnan(health) ? tertiary : (health < 80 ? MGAccentWarm() : MGAccentBatt())],
-                @[@"满充比", isnan(fullRatio) ? @"—" : [NSString stringWithFormat:@"%.0f%%", fullRatio]],
+                @[@"raw 实测比", isnan(rawRatio) ? @"—" : [NSString stringWithFormat:@"%.0f%%", rawRatio]],
+                @[@"macOS 比", isnan(nominalRatio) ? @"—" : [NSString stringWithFormat:@"%.0f%%", nominalRatio]],
+                @[@"硬件电量", isnan(s.battery.hardwarePercent) ? @"—"
+                    : [NSString stringWithFormat:@"%.0f%%", s.battery.hardwarePercent]],
                 @[@"寿命消耗", isnan(cycleUse) ? @"—" : [NSString stringWithFormat:@"%.0f%%", cycleUse],
                   (!isnan(cycleUse) && cycleUse > 80) ? MGAccentWarm() : secondary],
                 @[@"当前容量", s.battery.currentCapacity > 0
@@ -2641,7 +2799,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     {
         NSString *key = @"bat.elec";
         const CGFloat titleH = 18, rowH = 30;
-        const int rows = 3;
+        const int rows = 4;
         CGFloat extra = [self hoverExtraForCard:key cells:4];
         CGFloat cardH = kMGCardPad + titleH + rowH * rows + kMGCardPad + extra;
 
@@ -2653,9 +2811,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(@"电池电气", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(s.lowPowerMode ? @"低电量模式 开" : @"低电量模式 关",
-                       NSMakeRect(x0 + cw - kMGCardPad - 140, cy, 140, 14), 9.5,
-                       s.lowPowerMode ? MGAccentWarm() : tertiary,
+            MGDrawText(MGPowerStateText(s),
+                       NSMakeRect(x0 + cw - kMGCardPad - 150, cy, 150, 14), 9.5,
+                       s.battery.external ? MGAccentBatt() : tertiary,
                        NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += titleH;
@@ -2675,6 +2833,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 ? [NSString stringWithFormat:@"%d 分", s.battery.minutesToFull]
                 : (s.battery.charging ? @"计算中" : @"—")],
             @[@"序列号", serial],
+            @[@"低电量模式", s.lowPowerMode ? @"开" : @"关"],
         ];
         CGFloat colW = innerW / 2;
         for (NSUInteger i = 0; i < pairs.count; i++) {
@@ -2712,8 +2871,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     {
         NSString *key = @"bat.adapter";
         const CGFloat titleH = 18, rowH = 30;
-        const int rows = 2;
-        CGFloat extra = [self hoverExtraForCard:key cells:2];
+        const int rows = 3;
+        CGFloat extra = [self hoverExtraForCard:key cells:4];
         CGFloat cardH = kMGCardPad + titleH + rowH * rows + kMGCardPad + extra;
 
         CGFloat cardTop = y;
@@ -2724,8 +2883,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(@"适配器", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(s.power.onAC ? @"已连接" : @"未连接",
-                       NSMakeRect(x0 + cw - kMGCardPad - 80, cy, 80, 14), 9.5,
+            MGDrawText(MGPowerStateText(s),
+                       NSMakeRect(x0 + cw - kMGCardPad - 150, cy, 150, 14), 9.5,
                        s.power.onAC ? MGAccentBatt() : tertiary,
                        NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
@@ -2740,6 +2899,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 : [NSString stringWithFormat:@"%.2f W", s.power.wallW]],
             @[@"额定功率", s.adapterWatts > 0
                 ? [NSString stringWithFormat:@"%d W", s.adapterWatts] : @"—"],
+            @[@"PD 上限", s.adapterMaxWatts > 0
+                ? [NSString stringWithFormat:@"%d W", s.adapterMaxWatts] : @"—"],
+            @[@"类型", s.adapterDesc.length ? s.adapterDesc : @"—"],
         ];
         CGFloat colW = innerW / 2;
         for (NSUInteger i = 0; i < pairs.count; i++) {
@@ -2754,17 +2916,24 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         }
         cy += rowH * rows;
 
-        // 悬停详情：额定负载率与剩余余量
+        // 悬停详情：相对额定与 PD 上限各自的负载率/余量
         if ([self isCardHovered:key] && draw) {
-            double load = NAN, spare = NAN;
+            double load = NAN, spare = NAN, pdLoad = NAN, pdSpare = NAN;
             if (s.adapterWatts > 0 && !isnan(s.power.wallW)) {
                 load = s.power.wallW / s.adapterWatts;
                 spare = MAX(0.0, s.adapterWatts - s.power.wallW);
             }
+            int cap = MAX(s.adapterWatts, s.adapterMaxWatts);
+            if (cap > 0 && !isnan(s.power.wallW)) {
+                pdLoad = s.power.wallW / cap;
+                pdSpare = MAX(0.0, cap - s.power.wallW);
+            }
             NSArray *cells = @[
-                @[@"负载率", isnan(load) ? @"—" : [NSString stringWithFormat:@"%.0f%%", load * 100],
+                @[@"额定负载", isnan(load) ? @"—" : [NSString stringWithFormat:@"%.0f%%", load * 100],
                   (!isnan(load) && load > 0.85) ? MGAccentWarm() : secondary],
-                @[@"余量", isnan(spare) ? @"—" : [NSString stringWithFormat:@"%.0f W", spare]],
+                @[@"额定余量", isnan(spare) ? @"—" : [NSString stringWithFormat:@"%.0f W", spare]],
+                @[@"PD 负载", isnan(pdLoad) ? @"—" : [NSString stringWithFormat:@"%.0f%%", pdLoad * 100]],
+                @[@"PD 余量", isnan(pdSpare) ? @"—" : [NSString stringWithFormat:@"%.0f W", pdSpare]],
             ];
             [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
                                x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
@@ -2786,9 +2955,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     for (int which = 0; which < 2; which++) {
         BOOL isNet = (which == 0);
         NSString *key = isNet ? @"io.net" : @"io.disk";
-        const CGFloat titleH = 18, bigH = 24, sparkH = 34, infoH = 18;
+        const CGFloat titleH = 18, bigH = 24, sparkH = 34, infoH = 18, ssidH = 16;
         CGFloat extra = [self hoverExtraForCard:key cells:4];
-        CGFloat cardH = kMGCardPad + titleH + bigH + 6 + sparkH + (isNet ? infoH : 0)
+        CGFloat cardH = kMGCardPad + titleH + bigH + 6 + sparkH + (isNet ? infoH + ssidH : 0)
                       + kMGCardPad + extra;
 
         CGFloat cardTop = y;
@@ -2868,8 +3037,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 
             MGDrawText(@"公网", NSMakeRect(lx, cy + 2, 30, 12), 9, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            MGDrawCountryBadge(s.publicIPCountry, NSMakePoint(lx + 26, cy));
             NSString *pub = s.publicIP.length ? s.publicIP : @"获取中…";
-            MGDrawText(pub, NSMakeRect(lx + 26, cy + 1, 120, 13), 9.5, secondary,
+            MGDrawText(pub, NSMakeRect(lx + 50, cy + 1, 96, 13), 9.5, secondary,
                        NSFontWeightRegular, NSTextAlignmentLeft, YES);
 
             NSString *ping = isnan(s.pingMs) ? @"—"
@@ -2879,6 +3049,17 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                        NSFontWeightMedium, NSTextAlignmentRight, YES);
         }
         if (draw && isNet) cy += infoH;
+
+        // Wi-Fi 名称：CoreWLAN 读不到时明确显示「—」，不猜、不显示假 SSID
+        if (isNet && draw && s) {
+            NSString *ssid = s.wifiSSID.length ? s.wifiSSID : @"—";
+            MGDrawText(@"Wi-Fi", NSMakeRect(x0 + kMGCardPad, cy + 2, 34, 12), 9, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            MGDrawText(ssid, NSMakeRect(x0 + kMGCardPad + 34, cy + 1, innerW - 100, 13), 9.5,
+                       s.wifiSSID.length ? secondary : tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, YES);
+        }
+        if (draw && isNet) cy += ssidH;
 
         // 悬停详情：网络看延迟/丢包与历史峰值；磁盘看均值/峰值速率
         if ([self isCardHovered:key] && draw && s) {
@@ -2915,48 +3096,81 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         y = cardTop + cardH + kMGGap;
     }
 
-    // ---------- 存储 ----------
+    // ---------- 存储（多卷） ----------
     {
-        const CGFloat titleH = 18, bigH = 24, barH = 6;
-        CGFloat cardH = kMGCardPad + titleH + bigH + 8 + barH + kMGCardPad;
+        NSMutableArray<MGVolumeInfo *> *volumes = [(s.volumes ?: @[]) mutableCopy];
+        if (!volumes.count && s.diskTotal) {
+            MGVolumeInfo *fallback = [[MGVolumeInfo alloc] init];
+            fallback.name = @"系统盘";
+            fallback.totalBytes = s.diskTotal;
+            fallback.freeBytes = s.diskFree;
+            [volumes addObject:fallback];
+        }
+
+        const CGFloat titleH = 18, rowH = 38;
+        CGFloat extra = [self hoverExtraForCard:@"io.storage" cells:4];
+        CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)volumes.count)
+                      + kMGCardPad + extra;
 
         CGFloat cardTop = y;
         if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:@"io.storage" rect:NSMakeRect(x0, cardTop, cw, cardH)
+                      tint:MGAccentMem()];
         CGFloat cy = cardTop + kMGCardPad;
 
         if (draw) {
             MGDrawText(@"存储", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(@"系统盘 /", NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 9.5,
+            MGDrawText([NSString stringWithFormat:@"%lu 个卷", (unsigned long)volumes.count],
+                       NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 9.5,
                        tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += titleH;
 
-        if (draw && s && s.diskTotal) {
-            double freeGB = s.diskFree / 1073741824.0;
-            double totalGB = s.diskTotal / 1073741824.0;
-            double usedFrac = 1.0 - (double)s.diskFree / (double)s.diskTotal;
-
-            NSString *freeStr = [NSString stringWithFormat:@"%.1f GB", freeGB];
-            MGDrawText(freeStr, NSMakeRect(x0 + kMGCardPad - 1, cy, 140, 22), 18,
-                       [NSColor labelColor], NSFontWeightSemibold, NSTextAlignmentLeft, YES);
-            CGFloat fw = MGTextWidth(freeStr, 18, NSFontWeightSemibold, YES);
-            MGDrawText([NSString stringWithFormat:@"可用 · 共 %.0f GB", totalGB],
-                       NSMakeRect(x0 + kMGCardPad + fw + 6, cy + 6, 160, 14), 10.5, tertiary,
-                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
-
-            MGDrawText([NSString stringWithFormat:@"已用 %.0f%%", usedFrac * 100],
-                       NSMakeRect(x0 + cw - kMGCardPad - 80, cy - 1, 80, 20), 16,
-                       usedFrac > 0.9 ? MGAccentDanger() : MGAccentMem(),
-                       NSFontWeightSemibold, NSTextAlignmentRight, YES);
+        if (!volumes.count && draw) {
+            MGDrawText(@"未读到挂载卷", NSMakeRect(x0 + kMGCardPad, cy + 8, innerW, 15), 10,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
         }
-        cy += bigH + 8;
 
-        if (draw && s && s.diskTotal) {
-            double usedFrac = 1.0 - (double)s.diskFree / (double)s.diskTotal;
-            MGDrawBar(NSMakeRect(x0 + kMGCardPad, cy, innerW, barH), usedFrac,
+        for (NSUInteger i = 0; i < volumes.count; i++) {
+            MGVolumeInfo *v = volumes[i];
+            CGFloat ry = cy + rowH * i;
+            if (!draw) continue;
+
+            double freeGB = v.freeBytes / 1073741824.0;
+            double totalGB = v.totalBytes / 1073741824.0;
+            double usedFrac = totalGB > 0 ? 1.0 - (double)v.freeBytes / (double)v.totalBytes : 0;
+
+            MGDrawText(v.name, NSMakeRect(x0 + kMGCardPad, ry, 130, 15), 10.5, secondary,
+                       NSFontWeightMedium, NSTextAlignmentLeft, YES);
+            MGDrawText([NSString stringWithFormat:@"%.1f GB 可用 / %.0f GB", freeGB, totalGB],
+                       NSMakeRect(x0 + cw - kMGCardPad - 180, ry, 180, 15), 10,
+                       [NSColor labelColor], NSFontWeightMedium, NSTextAlignmentRight, YES);
+            MGDrawBar(NSMakeRect(x0 + kMGCardPad, ry + 20, innerW, 4), usedFrac,
                       usedFrac > 0.9 ? MGAccentDanger() : MGAccentMem());
         }
+        cy += rowH * MAX((CGFloat)1, (CGFloat)volumes.count);
+
+        if ([self isCardHovered:@"io.storage"] && draw && volumes.count) {
+            uint64_t freeSum = 0, totalSum = 0;
+            MGVolumeInfo *fullest = volumes[0];
+            double fullestFrac = 0;
+            for (MGVolumeInfo *v in volumes) {
+                freeSum += v.freeBytes;
+                totalSum += v.totalBytes;
+                double u = v.totalBytes ? 1.0 - (double)v.freeBytes / (double)v.totalBytes : 0;
+                if (u > fullestFrac) { fullestFrac = u; fullest = v; }
+            }
+            NSArray *cells = @[
+                @[@"卷数", [NSString stringWithFormat:@"%lu", (unsigned long)volumes.count]],
+                @[@"总可用", MGBytesShort((double)freeSum)],
+                @[@"总容量", MGBytesShort((double)totalSum)],
+                @[@"最满", [NSString stringWithFormat:@"%@ %.0f%%", fullest.name, fullestFrac * 100]],
+            ];
+            [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
+                               x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
+        }
+
         y = cardTop + cardH + kMGGap;
     }
 
@@ -3078,10 +3292,56 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         y = cardTop + cardH + kMGGap;
     }
 
+    // ---------- 逐点温度（每个 SMC key 一行） ----------
+    {
+        NSArray<MGTempReading *> *readings = s.tempReadings ?: @[];
+        NSUInteger shown = MIN(readings.count, (NSUInteger)20);
+        const CGFloat titleH = 18, rowH = 22;
+        CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)shown) + kMGCardPad;
+
+        CGFloat cardTop = y;
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:@"sen.each" rect:NSMakeRect(x0, cardTop, cw, cardH)
+                      tint:MGAccentWarm()];
+        CGFloat cy = cardTop + kMGCardPad;
+
+        if (draw) {
+            MGDrawText(@"逐点温度", NSMakeRect(x0 + kMGCardPad, cy, 160, 14), 10.5, secondary,
+                       NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            NSString *meta = readings.count > shown
+                ? [NSString stringWithFormat:@"%lu / %lu 个", (unsigned long)shown,
+                   (unsigned long)readings.count]
+                : [NSString stringWithFormat:@"%lu 个", (unsigned long)readings.count];
+            MGDrawText(meta, NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+        }
+        cy += titleH;
+
+        if (!readings.count && draw) {
+            MGDrawText(@"未读到温度传感器", NSMakeRect(x0 + kMGCardPad, cy + 4, innerW, 15), 10,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
+        }
+
+        for (NSUInteger i = 0; i < shown; i++) {
+            MGTempReading *r = readings[i];
+            CGFloat ry = cy + rowH * i;
+            if (!draw) continue;
+            BOOL has = !isnan(r.value);
+            MGDrawText(r.label, NSMakeRect(x0 + kMGCardPad, ry + 3, innerW - 76, 14), 10,
+                       secondary, NSFontWeightRegular, NSTextAlignmentLeft, YES);
+            NSString *val = has ? [NSString stringWithFormat:@"%.1f°C", r.value] : @"—";
+            MGDrawText(val, NSMakeRect(x0 + cw - kMGCardPad - 70, ry + 2, 70, 15), 10.5,
+                       has ? MGTempColor(r.value) : tertiary,
+                       NSFontWeightMedium, NSTextAlignmentRight, YES);
+        }
+
+        y = cardTop + cardH + kMGGap;
+    }
+
     // ---------- 系统信息 ----------
     {
         const CGFloat titleH = 18, rowH = 30;
-        const int rows = 3;
+        const int rows = 4;
         CGFloat cardH = kMGCardPad + titleH + rowH * rows + kMGCardPad;
 
         CGFloat cardTop = y;
@@ -3103,6 +3363,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             @[@"进程数",     [NSString stringWithFormat:@"%d", s.processCount]],
             @[@"内存",       s.memory.total ? [NSString stringWithFormat:@"%.0f GB",
                                               s.memory.total / 1073741824.0] : @"—"],
+            @[@"内核",       s.kernelVersion.length ? s.kernelVersion : @"—"],
+            @[@"机型标识",   s.modelIdentifier.length ? s.modelIdentifier : @"—"],
         ];
 
         CGFloat colW = innerW / 2;

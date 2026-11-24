@@ -36,4 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+/// 命令行电池诊断输出（`--battery-probe`），打印系统口径与各容量字段。
+void MGPrintBatteryProbe(void);
+
 NS_ASSUME_NONNULL_END

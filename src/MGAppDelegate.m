@@ -1,0 +1,754 @@
+//
+//  MGAppDelegate.m
+//  MonitorGent
+//
+
+#import "MGAppDelegate.h"
+#import "MGPanelView.h"
+#import "MGStatusIcon.h"
+#import <ServiceManagement/ServiceManagement.h>
+#include <unistd.h>
+#include <math.h>
+
+static NSString *const kMGModeKey     = @"MGStatusMode";
+static NSString *const kMGExtraKey    = @"MGStatusExtra";     // 压力环右侧副读数
+static NSString *const kMGIntervalKey = @"MGRefreshInterval";
+
+typedef NS_ENUM(NSInteger, MGAppearance) {
+    MGAppearanceSystem = 0,
+    MGAppearanceLight,
+    MGAppearanceDark,
+};
+
+typedef NS_ENUM(NSInteger, MGStyle) {
+    MGStyleGlass = 0,
+    MGStyleSolid,
+};
+
+typedef NS_ENUM(NSInteger, MGStatusMode) {
+    MGStatusModeMemoryUsed = 0,   // 内存占用 %（默认，和压力胶囊图标同属内存语义）
+    MGStatusModeMemoryPressure,   // 内存压力 %
+    MGStatusModePower,
+    MGStatusModeTemp,
+    MGStatusModeIconOnly,
+};
+
+/// 压力胶囊右侧的副读数：图标固定是压力胶囊，这里决定温度/电池温度是否并排显示
+typedef NS_ENUM(NSInteger, MGStatusExtra) {
+    MGStatusExtraNone = 0,        // 只有压力胶囊 + 原文字
+    MGStatusExtraCPUTemp = 1,     // 压力胶囊 + 彩色温度计 + CPU 温度
+    MGStatusExtraBatteryTemp = 2, // 压力胶囊 + 彩色温度计 + 电池温度（默认，用户重点关注）
+};
+
+static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
+static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
+static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心
+
+static const NSUInteger kMGHistoryCapacity = 90;
+
+@implementation MGAppDelegate {
+    NSStatusItem *_statusItem;
+    NSPopover *_popover;
+    MGPanelView *_panelView;
+
+    MGSampler *_sampler;
+    MGSnapshot *_lastSnapshot;
+
+    NSMutableArray<NSNumber *> *_powerHistory;
+    NSMutableArray<NSNumber *> *_tempHistory;
+    NSMutableArray<NSNumber *> *_memoryHistory;
+    NSMutableArray<NSNumber *> *_netDownHistory;
+    NSMutableArray<NSNumber *> *_netUpHistory;
+    NSMutableArray<NSNumber *> *_diskReadHistory;
+    NSMutableArray<NSNumber *> *_diskWriteHistory;
+    NSMutableDictionary<NSNumber *, NSImage *> *_iconCache;
+
+    MGStatusMode _mode;
+    MGStatusExtra _extra;
+    NSTimeInterval _interval;
+    MGAppearance _appearance;
+    MGStyle _style;
+}
+
+#pragma mark - 生命周期
+
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    // 0.9 起菜单栏组合固定为「压力胶囊 + 压力% + 电池温度计 + 温度°C」：
+    // v3 强制迁移一次（v2 之前写入的值可能仍是「内存占用% + CPU 温度」，
+    // 只判断 extra 是否为空不足以纠正，所以直接覆盖）。
+    if ([defaults integerForKey:kMGConfigVersionKey] < 3) {
+        [defaults setInteger:3 forKey:kMGConfigVersionKey];
+        [defaults setInteger:MGStatusModeMemoryPressure forKey:kMGModeKey];
+        [defaults setInteger:MGStatusExtraBatteryTemp forKey:kMGExtraKey];
+    }
+    if ([defaults integerForKey:kMGConfigVersionKey] < 1) {
+        [defaults setInteger:1 forKey:kMGConfigVersionKey];
+        [defaults setInteger:MGStatusModeMemoryUsed forKey:kMGModeKey];
+    }
+    // v4：面板默认改回「实心」。玻璃模式在真实壁纸下会被 popover 材质放大成斜向光斑，
+    // 观感像渲染坏了，所以默认不再用它（右键菜单仍可切回）。
+    if ([defaults integerForKey:kMGConfigVersionKey] < 4) {
+        [defaults setInteger:4 forKey:kMGConfigVersionKey];
+        [defaults setInteger:MGStyleSolid forKey:kMGStyleKey];
+    }
+    // v5：菜单栏工具默认开机自启，重启后不用手动再开
+    BOOL enableAutostartOnLaunch = ([defaults integerForKey:kMGConfigVersionKey] < 5);
+    if (enableAutostartOnLaunch) {
+        [defaults setInteger:5 forKey:kMGConfigVersionKey];
+    }
+    // 0.7 起默认显示电池温度副读数；只在从未设置过时写入，尊重用户后续选择
+    if (![defaults objectForKey:kMGExtraKey]) {
+        [defaults setInteger:MGStatusExtraBatteryTemp forKey:kMGExtraKey];
+    }
+    _mode = (MGStatusMode)[defaults integerForKey:kMGModeKey];
+    _extra = (MGStatusExtra)[defaults integerForKey:kMGExtraKey];
+    _appearance = (MGAppearance)[defaults integerForKey:kMGAppearanceKey];
+    _style = (MGStyle)[defaults integerForKey:kMGStyleKey];
+    _interval = [defaults doubleForKey:kMGIntervalKey];
+    if (_interval < 0.5) _interval = 1.0;
+
+    _powerHistory = [NSMutableArray array];
+    _tempHistory = [NSMutableArray array];
+    _memoryHistory = [NSMutableArray array];
+    _netDownHistory = [NSMutableArray array];
+    _netUpHistory = [NSMutableArray array];
+    _diskReadHistory = [NSMutableArray array];
+    _diskWriteHistory = [NSMutableArray array];
+    _iconCache = [NSMutableDictionary dictionary];
+
+    [self buildStatusItem];
+    [self buildPopover];
+
+    [self applyAppearanceAndStyle];
+
+    _sampler = [[MGSampler alloc] init];
+    _sampler.delegate = self;
+    _sampler.interval = _interval;
+    [_sampler start];
+
+    // 首次先同步采一帧，避免菜单栏空白一拍
+    [self samplerDidUpdate:[_sampler sampleOnce]];
+
+    // v5 迁移：默认开启开机自启。延迟一点，避免和首帧采样抢主线程。
+    if (enableAutostartOnLaunch) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self setAutostartEnabled:YES];
+        });
+    }
+
+    // 调试用：带这个环境变量启动会自动弹出面板，方便截图核对真机渲染
+    if (getenv("MG_DEBUG_POPOVER")) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self togglePopover];
+        });
+    }
+}
+
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [_sampler stop];
+}
+
+#pragma mark - 菜单栏
+
+- (void)buildStatusItem {
+    _statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+    NSStatusBarButton *button = _statusItem.button;
+    button.target = self;
+    button.action = @selector(statusItemClicked:);
+    [button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
+    button.font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
+
+    // 图标固定是内存压力胶囊，颜色随压力等级实时变化
+    button.image = [self pressureImageWithFraction:0 level:1];
+    button.imagePosition = NSImageLeading;
+    button.imageScaling = NSImageScaleProportionallyDown;
+}
+
+/// 菜单栏图标的点尺寸；比系统默认的 18 略小，给它旁边的文字留空间
+static const CGFloat kMGStatusIconSize = 16;
+
+- (NSImage *)pressureImageWithFraction:(double)fraction level:(int)level {
+    CGFloat scale = _statusItem.button.window.backingScaleFactor;
+    if (scale <= 0) scale = NSScreen.mainScreen.backingScaleFactor;
+    if (scale <= 0) scale = 2.0;
+    NSString *appMatch = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+                          @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    BOOL dark = [appMatch isEqualToString:NSAppearanceNameDarkAqua];
+    NSImage *img = MGPressureRingImage(fraction, level, kMGStatusIconSize, scale, dark);
+    img.accessibilityDescription = [NSString stringWithFormat:@"内存压力 %@",
+                                    level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")];
+    return img;
+}
+
+- (void)statusItemClicked:(id)sender {
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeRightMouseUp ||
+        (event.type == NSEventTypeLeftMouseUp && (event.modifierFlags & NSEventModifierFlagControl))) {
+        [self showMenu];
+        return;
+    }
+    [self togglePopover];
+}
+
+#pragma mark - 面板
+
+- (void)buildPopover {
+    CGFloat w = [MGPanelView panelWidth];
+    NSRect frame = NSMakeRect(0, 0, w, 480);
+
+    // 玻璃风格靠 NSPopover 自带的毛玻璃材质，面板本身不再铺不透明底
+    NSView *container = [[NSView alloc] initWithFrame:frame];
+    container.wantsLayer = YES;
+
+    _panelView = [[MGPanelView alloc] initWithFrame:frame];
+    _panelView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [container addSubview:_panelView];
+
+    NSViewController *vc = [[NSViewController alloc] init];
+    vc.view = container;
+
+    _popover = [[NSPopover alloc] init];
+    _popover.contentViewController = vc;
+    _popover.behavior = NSPopoverBehaviorTransient;
+    _popover.animates = NO;
+    _popover.contentSize = NSMakeSize([MGPanelView panelWidth], 480);
+
+    // 面板关闭后停掉 60fps 动画循环，别让它在后台空转
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(popoverDidClose:)
+                                                 name:NSPopoverDidCloseNotification
+                                               object:_popover];
+
+    // 切页后高度会变，交给宿主重设 popover 尺寸
+    __weak typeof(self) weakSelf = self;
+    _panelView.onLayoutChanged = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self resizePanelToFit];
+    };
+}
+
+- (void)togglePopover {
+    if (_popover.isShown) {
+        [_popover performClose:nil];
+        return;
+    }
+    // 打开瞬间先用缓存刷新一次，并把尺寸算准，否则首帧会被旧的 contentSize 裁掉底部
+    [self samplerDidUpdate:[_sampler sampleOnce]];
+    [self resizePanelToFit];
+
+    NSStatusBarButton *button = _statusItem.button;
+
+    if (getenv("MG_DEBUG_POPOVER")) {
+        // 调试：无人点击时也要能稳定弹出，否则 transient 会立刻关掉
+        _popover.behavior = NSPopoverBehaviorApplicationDefined;
+        [NSApp activateIgnoringOtherApps:YES];
+        fprintf(stderr, "[debug] button frame=%.0f,%.0f %.0fx%.0f window=%s title=%s\n",
+                button.frame.origin.x, button.frame.origin.y,
+                button.frame.size.width, button.frame.size.height,
+                button.window ? "有" : "无", button.title.UTF8String);
+    }
+
+    [_popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
+    [_panelView setAnimating:YES];   // 淡入 + 环形扫入
+
+    if (getenv("MG_DEBUG_POPOVER")) {
+        fprintf(stderr, "[debug] popover shown=%s at %s\n",
+                _popover.isShown ? "是" : "否",
+                NSStringFromRect(_popover.contentViewController.view.window.frame).UTF8String);
+    }
+}
+
+- (void)applyAppearanceAndStyle {
+    switch (_appearance) {
+        case MGAppearanceLight:
+            _popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+            break;
+        case MGAppearanceDark:
+            _popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            break;
+        default:
+            _popover.appearance = nil;   // 跟随系统
+            break;
+    }
+    _panelView.glassEnabled = (_style == MGStyleGlass);
+    [_panelView setNeedsDisplay:YES];
+}
+
+- (void)changeAppearance:(NSMenuItem *)sender {
+    _appearance = (MGAppearance)sender.tag;
+    [[NSUserDefaults standardUserDefaults] setInteger:_appearance forKey:kMGAppearanceKey];
+    [self applyAppearanceAndStyle];
+}
+
+- (void)changeStyle:(NSMenuItem *)sender {
+    _style = (MGStyle)sender.tag;
+    [[NSUserDefaults standardUserDefaults] setInteger:_style forKey:kMGStyleKey];
+    [self applyAppearanceAndStyle];
+}
+
+- (void)popoverDidClose:(NSNotification *)note {
+    [_panelView setAnimating:NO];
+}
+
+- (void)resizePanelToFit {
+    NSSize size = [_panelView fittingSizeForSnapshot:_lastSnapshot];
+    NSView *container = _panelView.superview;
+    if (container) {
+        NSRect cf = container.frame;
+        cf.size = size;
+        container.frame = cf;
+    }
+    NSRect frame = _panelView.frame;
+    frame.size = size;
+    _panelView.frame = frame;
+    if (fabs(_popover.contentSize.height - size.height) > 0.5) {
+        _popover.contentSize = size;
+    }
+}
+
+#pragma mark - 采样回调
+
+- (void)samplerDidUpdate:(MGSnapshot *)snapshot {
+    _lastSnapshot = snapshot;
+
+    // 趋势数据：缺值不补点，避免曲线被拉平
+    if (!isnan(snapshot.power.wallW)) {
+        [_powerHistory addObject:@(snapshot.power.wallW)];
+    }
+    double cpuT = fmax(snapshot.temps.cpuP, snapshot.temps.cpuE);
+    if (!isnan(cpuT)) {
+        [_tempHistory addObject:@(cpuT)];
+    }
+    if (snapshot.memory.total) {
+        [_memoryHistory addObject:@((double)snapshot.memory.used / (double)snapshot.memory.total)];
+    }
+    [_netDownHistory addObject:@(snapshot.net.downBps)];
+    [_netUpHistory addObject:@(snapshot.net.upBps)];
+    [_diskReadHistory addObject:@(snapshot.disk.readBps)];
+    [_diskWriteHistory addObject:@(snapshot.disk.writeBps)];
+    while (_powerHistory.count > kMGHistoryCapacity)  [_powerHistory removeObjectAtIndex:0];
+    while (_tempHistory.count > kMGHistoryCapacity)   [_tempHistory removeObjectAtIndex:0];
+    while (_memoryHistory.count > kMGHistoryCapacity) [_memoryHistory removeObjectAtIndex:0];
+    while (_netDownHistory.count > kMGHistoryCapacity)  [_netDownHistory removeObjectAtIndex:0];
+    while (_netUpHistory.count > kMGHistoryCapacity)    [_netUpHistory removeObjectAtIndex:0];
+    while (_diskReadHistory.count > kMGHistoryCapacity) [_diskReadHistory removeObjectAtIndex:0];
+    while (_diskWriteHistory.count > kMGHistoryCapacity)[_diskWriteHistory removeObjectAtIndex:0];
+
+    [self attachProcessIcons:snapshot];
+
+    [self updateStatusTitle:snapshot];
+
+    _panelView.snapshot = snapshot;
+    _panelView.powerHistory = _powerHistory;
+    _panelView.tempHistory = _tempHistory;
+    _panelView.memoryHistory = _memoryHistory;
+    _panelView.netDownHistory = _netDownHistory;
+    _panelView.netUpHistory = _netUpHistory;
+    _panelView.diskReadHistory = _diskReadHistory;
+    _panelView.diskWriteHistory = _diskWriteHistory;
+    _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
+    _panelView.refreshInterval = _interval;
+
+    if (_popover.isShown) [self resizePanelToFit];
+}
+
+/// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
+- (void)attachProcessIcons:(MGSnapshot *)snapshot {
+    if (_popover.isShown && _panelView.page != MGPageMemory) return;   // 不在这页就别花开销
+    for (MGProcessInfo *p in snapshot.topProcesses) {
+        if (p.icon) continue;
+        NSNumber *key = @(p.pid);
+        NSImage *cached = _iconCache[key];
+        if (cached) { p.icon = cached; continue; }
+        NSRunningApplication *app =
+            [NSRunningApplication runningApplicationWithProcessIdentifier:p.pid];
+        NSImage *icon = app.icon;
+        if (icon) {
+            _iconCache[key] = icon;
+            p.icon = icon;
+        }
+    }
+}
+
+- (void)updateStatusTitle:(MGSnapshot *)s {
+    // 图标固定是内存压力胶囊：液柱高度跟「当前显示的内存指标」，颜色跟压力等级。
+    // 副读数可选在环右侧并排一个彩色温度计（CPU 或电池），颜色随温度分档。
+    double usedFrac = s.memory.total ? (double)s.memory.used / (double)s.memory.total : 0;
+    double pressurePct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct;
+    double ringFrac = (_mode == MGStatusModeMemoryPressure) ? pressurePct : usedFrac;
+    int level = s.memory.pressure > 0 ? s.memory.pressure : 1;
+
+    BOOL showThermo = (_extra == MGStatusExtraCPUTemp || _extra == MGStatusExtraBatteryTemp);
+    BOOL batteryTemp = (_extra == MGStatusExtraBatteryTemp);
+
+    // 副读数要显示的温度值（NAN 表示拿不到）
+    double extraTemp = NAN;
+    if (_extra == MGStatusExtraCPUTemp) {
+        MGTempStat p = s.tempStats.group[0], e = s.tempStats.group[1];
+        double t = p.count ? p.avg : s.temps.cpuP;
+        if (e.count && (isnan(t) || e.avg > t)) t = e.avg;
+        extraTemp = t;
+    } else if (_extra == MGStatusExtraBatteryTemp) {
+        extraTemp = s.battery.temperatureC;
+        if (isnan(extraTemp)) extraTemp = s.temps.battery;
+    }
+
+    CGFloat scale = _statusItem.button.window.backingScaleFactor;
+    if (scale <= 0) scale = NSScreen.mainScreen.backingScaleFactor;
+    if (scale <= 0) scale = 2.0;
+    // 菜单栏深浅：决定温度计轮廓用白还是深灰，避免浅色菜单栏上"看不见"
+    NSString *appMatch = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+                          @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    BOOL menuDark = [appMatch isEqualToString:NSAppearanceNameDarkAqua];
+
+    // 第一段数字：跟胶囊液柱同义（压力% / 占用% / 功率 / 温度）
+    NSString *ringText = @"";
+    switch (_mode) {
+        case MGStatusModePower:
+            ringText = isnan(s.power.wallW) ? @"—W"
+                     : [NSString stringWithFormat:@"%.1fW", s.power.wallW];
+            break;
+        case MGStatusModeTemp: {
+            MGTempStat p = s.tempStats.group[0], e = s.tempStats.group[1];
+            double t = p.count ? p.avg : s.temps.cpuP;
+            if (e.count && (isnan(t) || e.avg > t)) t = e.avg;
+            ringText = isnan(t) ? @"—°" : [NSString stringWithFormat:@"%.0f°", t];
+            break;
+        }
+        case MGStatusModeMemoryUsed: {
+            double pct = s.memory.total ? (double)s.memory.used / (double)s.memory.total * 100.0 : 0;
+            ringText = [NSString stringWithFormat:@"%.0f%%", pct];
+            break;
+        }
+        case MGStatusModeMemoryPressure: {
+            double pct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct * 100.0;
+            ringText = [NSString stringWithFormat:@"%.0f%%", pct];
+            break;
+        }
+        case MGStatusModeIconOnly:
+            ringText = @"";
+            break;
+    }
+
+    // 第二段数字：温度计读数
+    NSString *tempText = nil;
+    if (showThermo) {
+        tempText = isnan(extraTemp) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", extraTemp];
+    }
+
+    // 胶囊 胶囊数 ｜ 温度计 温度数 —— 全部画进一张图，状态项不再放文字
+    NSImage *img = MGStatusCompositeImage(ringFrac, level, ringText,
+                                          showThermo, extraTemp, batteryTemp, tempText,
+                                          kMGStatusIconSize, scale, menuDark);
+    NSMutableArray *desc = [NSMutableArray array];
+    [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
+                     level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];
+    if (ringText.length) [desc addObject:ringText];
+    if (tempText.length) [desc addObject:[NSString stringWithFormat:@"温度 %@", tempText]];
+    img.accessibilityDescription = [desc componentsJoinedByString:@"，"];
+
+    _statusItem.button.image = img;
+    _statusItem.button.attributedTitle = [[NSAttributedString alloc] initWithString:@""];
+    _statusItem.button.imagePosition = NSImageOnly;
+
+    // 调试用：MG_DEBUG_STATUS=1 启动时打印状态项真实状态，排查「菜单栏只剩图标」类问题
+    if (getenv("MG_DEBUG_STATUS")) {
+        NSButton *b = _statusItem.button;
+        NSLog(@"[MG] mode=%ld extra=%ld text='%@ | %@' img=%.1fx%.1f btn=%@ win=%@ visible=%d",
+              (long)_mode, (long)_extra, ringText, tempText ?: @"",
+              b.image.size.width, b.image.size.height,
+              NSStringFromRect(b.frame),
+              b.window ? NSStringFromRect(b.window.frame) : @"(nil)",
+              (int)_statusItem.visible);
+    }
+}
+
+#pragma mark - 右键菜单
+
+- (void)showMenu {
+    NSMenu *menu = [[NSMenu alloc] init];
+    menu.autoenablesItems = NO;
+
+    [menu addItem:[self headerItem]];
+
+    // 菜单栏显示内容
+    NSMenuItem *displayRoot = [[NSMenuItem alloc] initWithTitle:@"菜单栏文字（左侧图标固定为内存压力胶囊）"
+                                                         action:nil keyEquivalent:@""];
+    NSMenu *displayMenu = [[NSMenu alloc] init];
+    NSArray *modes = @[
+        @[@"内存占用 %", @(MGStatusModeMemoryUsed)],
+        @[@"内存压力 %", @(MGStatusModeMemoryPressure)],
+        @[@"整机功率",   @(MGStatusModePower)],
+        @[@"CPU 温度",   @(MGStatusModeTemp)],
+        @[@"仅图标",     @(MGStatusModeIconOnly)],
+    ];
+    for (NSArray *pair in modes) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
+                                                     action:@selector(changeMode:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.tag = [pair[1] integerValue];
+        item.state = (_mode == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
+        [displayMenu addItem:item];
+    }
+    displayRoot.submenu = displayMenu;
+    [menu addItem:displayRoot];
+
+    // 副读数：压力胶囊右侧的彩色温度计
+    NSMenuItem *extraRoot = [[NSMenuItem alloc] initWithTitle:@"副读数（压力胶囊右侧）"
+                                                        action:nil keyEquivalent:@""];
+    NSMenu *extraMenu = [[NSMenu alloc] init];
+    NSArray *extras = @[
+        @[@"无",         @(MGStatusExtraNone)],
+        @[@"CPU 温度",   @(MGStatusExtraCPUTemp)],
+        @[@"电池温度",   @(MGStatusExtraBatteryTemp)],
+    ];
+    for (NSArray *pair in extras) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
+                                                     action:@selector(changeExtra:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.tag = [pair[1] integerValue];
+        item.state = (_extra == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
+        [extraMenu addItem:item];
+    }
+    extraRoot.submenu = extraMenu;
+    [menu addItem:extraRoot];
+
+    // 刷新间隔
+    NSMenuItem *intervalRoot = [[NSMenuItem alloc] initWithTitle:@"刷新间隔" action:nil keyEquivalent:@""];
+    NSMenu *intervalMenu = [[NSMenu alloc] init];
+    for (NSNumber *sec in @[@0.5, @1.0, @2.0, @5.0]) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%.1f 秒", sec.doubleValue]
+                                                     action:@selector(changeInterval:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = sec;
+        item.state = (fabs(_interval - sec.doubleValue) < 0.01) ? NSControlStateValueOn : NSControlStateValueOff;
+        [intervalMenu addItem:item];
+    }
+    intervalRoot.submenu = intervalMenu;
+    [menu addItem:intervalRoot];
+
+    // 外观
+    NSMenuItem *appearanceRoot = [[NSMenuItem alloc] initWithTitle:@"外观" action:nil keyEquivalent:@""];
+    NSMenu *appearanceMenu = [[NSMenu alloc] init];
+    NSArray *appearances = @[
+        @[@"跟随系统", @(MGAppearanceSystem)],
+        @[@"浅色",     @(MGAppearanceLight)],
+        @[@"深色",     @(MGAppearanceDark)],
+    ];
+    for (NSArray *pair in appearances) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
+                                                     action:@selector(changeAppearance:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.tag = [pair[1] integerValue];
+        item.state = (_appearance == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
+        [appearanceMenu addItem:item];
+    }
+    appearanceRoot.submenu = appearanceMenu;
+    [menu addItem:appearanceRoot];
+
+    // 面板风格
+    NSMenuItem *styleRoot = [[NSMenuItem alloc] initWithTitle:@"面板风格" action:nil keyEquivalent:@""];
+    NSMenu *styleMenu = [[NSMenu alloc] init];
+    NSArray *styles = @[
+        @[@"玻璃（半透明）", @(MGStyleGlass)],
+        @[@"实心（不透明）", @(MGStyleSolid)],
+    ];
+    for (NSArray *pair in styles) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
+                                                     action:@selector(changeStyle:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.tag = [pair[1] integerValue];
+        item.state = (_style == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
+        [styleMenu addItem:item];
+    }
+    styleRoot.submenu = styleMenu;
+    [menu addItem:styleRoot];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *autostart = [[NSMenuItem alloc] initWithTitle:@"开机自启"
+                                                       action:@selector(toggleAutostart:)
+                                                keyEquivalent:@""];
+    autostart.target = self;
+    autostart.state = [self autostartEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:autostart];
+
+    NSMenuItem *reveal = [[NSMenuItem alloc] initWithTitle:@"在 Finder 中显示"
+                                                   action:@selector(revealInFinder:)
+                                            keyEquivalent:@""];
+    reveal.target = self;
+    [menu addItem:reveal];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"退出 MonitorGent"
+                                                 action:@selector(quit:)
+                                          keyEquivalent:@"q"];
+    quit.target = self;
+    [menu addItem:quit];
+
+    // 手动弹菜单：左键留给面板，只有右键/Control 才走这里
+    NSEvent *event = NSApp.currentEvent;
+    if (event) {
+        [NSMenu popUpContextMenu:menu withEvent:event forView:_statusItem.button];
+    } else {
+        [_statusItem popUpStatusItemMenu:menu];
+    }
+}
+
+- (NSMenuItem *)headerItem {
+    MGSnapshot *s = _lastSnapshot;
+    NSString *subtitle = @"正在采集…";
+    if (s) {
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        if (!isnan(s.power.wallW)) [parts addObject:[NSString stringWithFormat:@"%.1f W", s.power.wallW]];
+        MGTempStat ps = s.tempStats.group[0], es = s.tempStats.group[1];
+        double t = ps.count ? ps.avg : NAN;
+        if (es.count && (isnan(t) || es.avg > t)) t = es.avg;
+        if (!isnan(t)) [parts addObject:[NSString stringWithFormat:@"CPU %.0f°", t]];
+        if (s.memory.total) {
+            [parts addObject:[NSString stringWithFormat:@"内存 %.0f%%",
+                              (double)s.memory.used / (double)s.memory.total * 100.0]];
+        }
+        if (parts.count) subtitle = [parts componentsJoinedByString:@"  ·  "];
+    }
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:subtitle action:nil keyEquivalent:@""];
+    item.enabled = NO;
+    return item;
+}
+
+- (void)changeMode:(NSMenuItem *)sender {
+    _mode = (MGStatusMode)sender.tag;
+    [[NSUserDefaults standardUserDefaults] setInteger:_mode forKey:kMGModeKey];
+    if (_lastSnapshot) [self updateStatusTitle:_lastSnapshot];
+}
+
+- (void)changeExtra:(NSMenuItem *)sender {
+    _extra = (MGStatusExtra)sender.tag;
+    [[NSUserDefaults standardUserDefaults] setInteger:_extra forKey:kMGExtraKey];
+    if (_lastSnapshot) [self updateStatusTitle:_lastSnapshot];
+}
+
+- (void)changeInterval:(NSMenuItem *)sender {
+    _interval = [sender.representedObject doubleValue];
+    [[NSUserDefaults standardUserDefaults] setDouble:_interval forKey:kMGIntervalKey];
+    _sampler.interval = _interval;
+    _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
+    _panelView.refreshInterval = _interval;
+}
+
+- (void)revealInFinder:(id)sender {
+    [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
+}
+
+- (void)quit:(id)sender {
+    [NSApp terminate:nil];
+}
+
+#pragma mark - 开机自启
+
+/// 优先用 macOS 13+ 的 SMAppService（在系统设置里可见、可关）；
+/// 本机是自签证书，注册可能失败或落到「需要批准」，那就退回 LaunchAgent 保证真能自启。
+- (BOOL)autostartEnabled {
+    if (@available(macOS 13.0, *)) {
+        if (SMAppService.mainAppService.status == SMAppServiceStatusEnabled) return YES;
+    }
+    return [[NSFileManager defaultManager] fileExistsAtPath:[self legacyLaunchAgentPath]];
+}
+
+- (void)toggleAutostart:(id)sender {
+    [self setAutostartEnabled:![self autostartEnabled]];
+}
+
+- (void)setAutostartEnabled:(BOOL)on {
+    if (@available(macOS 13.0, *)) {
+        NSError *err = nil;
+        BOOL ok = on ? [SMAppService.mainAppService registerAndReturnError:&err]
+                     : [SMAppService.mainAppService unregisterAndReturnError:&err];
+        // 注册「成功」但状态不是 Enabled（比如 RequiresApproval）时不能算数：
+        // 那样用户还得去系统设置里手动批准，谈不上"开机自启"。
+        if (ok && (!on || SMAppService.mainAppService.status == SMAppServiceStatusEnabled)) {
+            [self removeLegacyLaunchAgent];   // 防止两套机制叠加、双重启动
+            NSLog(@"[MG] 自启已通过 SMAppService 设为 %@", on ? @"开" : @"关");
+            return;
+        }
+        NSLog(@"[MG] SMAppService %@ 未生效：%@ → 退回 LaunchAgent",
+              on ? @"注册" : @"注销", err.localizedDescription ?: @"状态非 Enabled");
+    }
+    [self setLegacyLaunchAgentEnabled:on];
+}
+
+#pragma mark - LaunchAgent 兜底
+
+- (NSString *)legacyLaunchAgentPath {
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+            @"Library/LaunchAgents/com.wilkins.monitorgent.plist"];
+}
+
+- (void)removeLegacyLaunchAgent {
+    NSString *path = [self legacyLaunchAgentPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path]) return;
+    [self runLaunchctl:@[@"bootout", [NSString stringWithFormat:@"gui/%u", (unsigned)getuid()], path]];
+    [fm removeItemAtPath:path error:NULL];
+}
+
+- (void)setLegacyLaunchAgentEnabled:(BOOL)on {
+    NSString *path = [self legacyLaunchAgentPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    if (!on) {
+        [self removeLegacyLaunchAgent];
+        return;
+    }
+    if ([fm fileExistsAtPath:path]) return;
+
+    NSString *bundle = NSBundle.mainBundle.bundlePath;
+    if (!bundle) return;
+
+    // 用 open -a 而不是直接跑二进制：保证走 bundle 的 LSUIElement 配置
+    NSDictionary *plist = @{
+        @"Label": @"com.wilkins.monitorgent",
+        @"ProgramArguments": @[@"/usr/bin/open", @"-a", bundle],
+        @"RunAtLoad": @YES,
+        @"KeepAlive": @NO,
+        @"ProcessType": @"Interactive",
+    };
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:plist
+                                                              format:NSPropertyListXMLFormat_v1_0
+                                                             options:0
+                                                               error:NULL];
+    if (!data) return;
+
+    NSString *dir = [path stringByDeletingLastPathComponent];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    if (![data writeToFile:path atomically:YES]) return;
+
+    [self runLaunchctl:@[@"bootstrap", [NSString stringWithFormat:@"gui/%u", (unsigned)getuid()], path]];
+    NSLog(@"[MG] 自启已通过 LaunchAgent 设为开：%@", path);
+}
+
+- (void)runLaunchctl:(NSArray<NSString *> *)args {
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/launchctl"];
+    task.arguments = args;
+    task.standardOutput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    @try {
+        [task launchAndReturnError:NULL];
+        [task waitUntilExit];
+    } @catch (NSException *e) {
+        // launchctl 失败不影响主流程，文件已写入即可在下次登录生效
+    }
+}
+
+@end

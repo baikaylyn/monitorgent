@@ -1,0 +1,63 @@
+//
+//  MGPanelView.h
+//  MonitorGent
+//
+
+#import <Cocoa/Cocoa.h>
+#import "MGTypes.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, MGPage) {
+    MGPageOverview = 0,   // 功率 / 温度 / CPU
+    MGPageMemory,         // 内存环 / 分段 / 分页 / 进程
+    MGPageBattery,        // 电池环 / 详情
+    MGPageIO,             // 网络 / 磁盘
+    MGPageSensors,        // 传感器分组统计 / 系统信息
+    MGPageCount
+};
+
+@interface MGPanelView : NSView
+
+@property (nonatomic, strong, nullable) MGSnapshot *snapshot;
+
+/// 迷你趋势图数据（最近 N 个采样，NAN 表示该点缺失）
+@property (nonatomic, copy) NSArray<NSNumber *> *powerHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *tempHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *memoryHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *netDownHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *netUpHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *diskReadHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *diskWriteHistory;
+
+@property (nonatomic, copy) NSString *refreshText;
+
+/// 玻璃风格：YES 让系统毛玻璃透上来，NO 由面板自己铺不透明底
+@property (nonatomic) BOOL glassEnabled;
+
+/// 仅离屏渲染使用：玻璃风格下没有真实毛玻璃可透，用这层假底代替（运行时不设置）
+@property (nonatomic, strong, nullable) NSColor *renderBackdrop;
+
+/// 采样间隔（秒）。趋势图的滚动速度按它来，保证两次采样之间一直在滑。
+@property (nonatomic) NSTimeInterval refreshInterval;
+
+/// 当前页；切换后视图高度会变，通过 onLayoutChanged 通知宿主重设 popover 尺寸
+@property (nonatomic) MGPage page;
+@property (nonatomic, copy, nullable) void (^onLayoutChanged)(void);
+
+/// 开启/关闭动效（面板可见时开，关闭时停，避免后台空转）
+- (void)setAnimating:(BOOL)animating;
+
+/// 强制某张卡片进入「悬停展开」态（离屏渲染截图用；运行时由鼠标驱动）
+- (void)forceHoverCard:(nullable NSString *)key;
+
+/// 测试用：返回某张卡片最近一帧的矩形（key 见实现里的 ov.power / mem.main 等）
+- (NSRect)cardRectForKey:(NSString *)key;
+
++ (CGFloat)panelWidth;
+
+- (NSSize)fittingSizeForSnapshot:(nullable MGSnapshot *)snapshot;
+
+@end
+
+NS_ASSUME_NONNULL_END

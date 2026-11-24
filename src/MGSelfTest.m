@@ -237,6 +237,8 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
         panel.diskWriteHistory = diskWrite;
         panel.refreshText = @"1.0s";
         panel.page = (MGPage)page;
+        const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
+        if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);
 
         // 离屏核对「悬停展开」：MG_HOVER_CARD=ov.power 之类
         const char *hoverKey = getenv("MG_HOVER_CARD");

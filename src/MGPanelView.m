@@ -936,6 +936,7 @@ static NSString *MGRate(double bps) {
     NSInteger _hoverTab;
     NSInteger _hoverRow;
     NSUInteger _idleTick;
+    NSUInteger _tempRowLimit;   // 逐点温度最多显示几行；由 maxHeight 动态收敛
 
     // 卡片悬停展开：鼠标停在哪张卡上，就把那张卡的详情行摊开。
     // _cardRects/_cardTints 每帧布局时重建，命中测试用的就是上一帧的真实坐标。
@@ -983,6 +984,8 @@ static NSString *MGRate(double bps) {
         _pillReady = NO;
         _heroT = 1;
         _refreshInterval = 1.0;
+        _maxHeight = 0;
+        _tempRowLimit = 20;
         _glassEnabled = YES;
         self.wantsLayer = YES;
     }
@@ -994,7 +997,16 @@ static NSString *MGRate(double bps) {
 + (CGFloat)panelWidth { return kMGWidth; }
 
 - (NSSize)fittingSizeForSnapshot:(MGSnapshot *)snapshot {
+    _tempRowLimit = 20;
     CGFloat h = [self layoutPanel:CGRectMake(0, 0, kMGWidth, 0) snapshot:snapshot draw:NO];
+    // 面板太高时 AppKit 会把 popover 整体上移，顶部页签被菜单栏吃掉。
+    // 优先压缩「逐点温度」行数，直到能放进屏幕可见区；页签永远留在最上面。
+    if (self.maxHeight > 0) {
+        while (h > self.maxHeight && _tempRowLimit > 4) {
+            _tempRowLimit -= 2;
+            h = [self layoutPanel:CGRectMake(0, 0, kMGWidth, 0) snapshot:snapshot draw:NO];
+        }
+    }
     return NSMakeSize(kMGWidth, h);
 }
 
@@ -3295,7 +3307,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     // ---------- 逐点温度（每个 SMC key 一行） ----------
     {
         NSArray<MGTempReading *> *readings = s.tempReadings ?: @[];
-        NSUInteger shown = MIN(readings.count, (NSUInteger)20);
+        NSUInteger shown = MIN(readings.count, _tempRowLimit);
         const CGFloat titleH = 18, rowH = 22;
         CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)shown) + kMGCardPad;
 

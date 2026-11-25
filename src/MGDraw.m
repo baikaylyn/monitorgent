@@ -5,6 +5,13 @@
 
 #import "MGDraw.h"
 
+#pragma mark - 绘制原语与格式化
+
+// 这些颜色每帧要被调用几十次，必须复用实例：
+// NSColor 的 dynamicProvider 每次调用都会新建对象，60/120fps 下就是明显的堆压力。
+#pragma mark - 液态玻璃
+/// 把一整层液态玻璃画到当前上下文。所有渐变都是 static 缓存，逐帧只做坐标变换，
+/// 不会在 120fps 下反复分配对象。bounds 用翻转坐标系（原点左上，y 向下）。
 void MGDrawLiquidGlass(NSRect b, NSPoint spec, BOOL hasMouse, CGFloat pulse, BOOL dark) {
     CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
     if (!cg) return;
@@ -35,13 +42,13 @@ void MGDrawLiquidGlass(NSRect b, NSPoint spec, BOOL hasMouse, CGFloat pulse, BOO
     static dispatch_once_t lensOnce;
     dispatch_once(&lensOnce, ^{
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGFloat comps[] = {
+ CGFloat comps[] = {
             1.0, 1.0, 1.0, dark ? 0.14 : 0.34,
             1.0, 1.0, 1.0, dark ? 0.04 : 0.10,
             1.0, 1.0, 1.0, 0.0,
         };
-        CGFloat locs[] = {0.0, 0.5, 1.0};
-        lens = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
+ CGFloat locs[] = {0.0, 0.5, 1.0};
+ lens = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
         CGColorSpaceRelease(cs);
     });
     NSPoint lensCenter = NSMakePoint(NSMidX(b), b.size.height * 0.10);
@@ -51,21 +58,21 @@ void MGDrawLiquidGlass(NSRect b, NSPoint spec, BOOL hasMouse, CGFloat pulse, BOO
 
     // ③ 鼠标跟随的高光斑：像手指划过玻璃，亮斑缓动追随，带一圈冷色光晕
     if (hasMouse) {
-        static CGGradientRef spot, halo;
+ static CGGradientRef spot, halo;
         static dispatch_once_t spotOnce;
-        dispatch_once(&spotOnce, ^{
+ dispatch_once(&spotOnce, ^{
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-            CGFloat c1[] = {1.0, 1.0, 1.0, 0.20, 1.0, 1.0, 1.0, 0.06, 1.0, 1.0, 1.0, 0.0};
-            CGFloat c2[] = {0.62, 0.80, 1.0, 0.13, 0.70, 0.84, 1.0, 0.04, 0.8, 0.9, 1.0, 0.0};
-            CGFloat locs[] = {0.0, 0.45, 1.0};
-            spot = CGGradientCreateWithColorComponents(cs, c1, locs, 3);
-            halo = CGGradientCreateWithColorComponents(cs, c2, locs, 3);
+     CGFloat c1[] = {1.0, 1.0, 1.0, 0.20, 1.0, 1.0, 1.0, 0.06, 1.0, 1.0, 1.0, 0.0};
+     CGFloat c2[] = {0.62, 0.80, 1.0, 0.13, 0.70, 0.84, 1.0, 0.04, 0.8, 0.9, 1.0, 0.0};
+     CGFloat locs[] = {0.0, 0.45, 1.0};
+     spot = CGGradientCreateWithColorComponents(cs, c1, locs, 3);
+     halo = CGGradientCreateWithColorComponents(cs, c2, locs, 3);
             CGColorSpaceRelease(cs);
         });
-        CGFloat r = MAX(b.size.width, b.size.height) * 0.60;
-        CGContextDrawRadialGradient(cg, halo, spec, 0, spec, r * 1.25,
+ CGFloat r = MAX(b.size.width, b.size.height) * 0.60;
+ CGContextDrawRadialGradient(cg, halo, spec, 0, spec, r * 1.25,
                                     kCGGradientDrawsBeforeStartLocation);
-        CGContextDrawRadialGradient(cg, spot, spec, 0, spec, r * 0.62,
+ CGContextDrawRadialGradient(cg, spot, spec, 0, spec, r * 0.62,
                                     kCGGradientDrawsBeforeStartLocation);
     }
 
@@ -150,7 +157,7 @@ NSString *MGPressureText(int level) {
 }
 
 void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
-                       NSFontWeight weight, NSTextAlignment align, BOOL mono) {
+                NSFontWeight weight, NSTextAlignment align, BOOL mono) {
     if (!text.length) return;
 
     // 同一帧里大量文字是固定标签，属性串按 (文案, 字号, 字重, 对齐, 颜色) 缓存，
@@ -161,7 +168,7 @@ void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         cache = [NSMutableDictionary dictionary];
-        for (int i = 0; i < 3; i++) {
+ for (int i = 0; i < 3; i++) {
             NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
             ps.alignment = (NSTextAlignment)(i == 0 ? NSTextAlignmentLeft
                                           : (i == 1 ? NSTextAlignmentRight : NSTextAlignmentCenter));
@@ -172,14 +179,14 @@ void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
 
     int ai = (align == NSTextAlignmentRight) ? 1 : (align == NSTextAlignmentCenter ? 2 : 0);
     NSString *key = [NSString stringWithFormat:@"%@|%.1f|%.0f|%d|%d|%p",
-                     text, size, (double)weight, (int)mono, ai, (__bridge void *)color];
+              text, size, (double)weight, (int)mono, ai, (__bridge void *)color];
     NSAttributedString *as = cache[key];
     if (!as) {
         if (cache.count > 600) [cache removeAllObjects];
-        as = [[NSAttributedString alloc] initWithString:text attributes:@{
-            NSFontAttributeName: MGFont(size, weight, mono),
-            NSForegroundColorAttributeName: color,
-            NSParagraphStyleAttributeName: alignStyles[ai],
+ as = [[NSAttributedString alloc] initWithString:text attributes:@{
+     NSFontAttributeName: MGFont(size, weight, mono),
+     NSForegroundColorAttributeName: color,
+     NSParagraphStyleAttributeName: alignStyles[ai],
         }];
         cache[key] = as;
     }
@@ -190,6 +197,7 @@ CGFloat MGTextWidth(NSString *text, CGFloat size, NSFontWeight weight, BOOL mono
     return [text sizeWithAttributes:@{NSFontAttributeName: MGFont(size, weight, mono)}].width;
 }
 
+#pragma mark - 图形
 void MGDrawCard(NSRect rect) {
     NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:rect
                                                       xRadius:kMGRadius yRadius:kMGRadius];
@@ -235,6 +243,9 @@ void MGDrawDot(NSPoint center, CGFloat radius, NSColor *color) {
     [p fill];
 }
 
+/// 区间条：底色是量程，亮段是 min–max，圆点是平均值
+/// 由一组温度样本自适应出条形量程：上下留 4°C 余量、按 5°C 取整；
+/// 样本不足时回退 25–100°C。量程不按固定硬件假设，跟随当前实测温度区间伸缩。
 void MGTempAutoRange(double gMin, double gMax, BOOL hasSample, double *lo, double *hi) {
     if (!hasSample || isnan(gMin) || isnan(gMax)) { *lo = 25.0; *hi = 100.0; return; }
     double l = floor((gMin - 4.0) / 5.0) * 5.0;
@@ -246,7 +257,7 @@ void MGTempAutoRange(double gMin, double gMax, BOOL hasSample, double *lo, doubl
 }
 
 void MGDrawRangeBar(NSRect rect, double minV, double maxV, double avgV,
-                           double lo, double hi, NSColor *color) {
+                    double lo, double hi, NSColor *color) {
     if (rect.size.width <= 0 || rect.size.height <= 0) return;
     CGFloat r = rect.size.height / 2;
     NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:r yRadius:r];
@@ -267,14 +278,15 @@ void MGDrawRangeBar(NSRect rect, double minV, double maxV, double avgV,
     [NSGraphicsContext restoreGraphicsState];
 
     if (!isnan(avgV)) {
-        double k = MAX(0.0, MIN(1.0, (avgV - lo) / (hi - lo)));
-        MGDrawDot(NSMakePoint(NSMinX(rect) + rect.size.width * k, NSMidY(rect)),
-                  rect.size.height * 0.9, color);
+ double k = MAX(0.0, MIN(1.0, (avgV - lo) / (hi - lo)));
+ MGDrawDot(NSMakePoint(NSMinX(rect) + rect.size.width * k, NSMidY(rect)),
+           rect.size.height * 0.9, color);
     }
 }
 
+/// 环形仪表：12 点起顺时针，环心写数值，环下写标题
 void MGDrawRing(NSRect rect, double fraction, NSColor *color,
-                       NSString *value, NSString *caption) {
+                NSString *value, NSString *caption) {
     CGFloat diameter = MIN(rect.size.width, rect.size.height - 15);
     CGFloat lw = 9;
     NSPoint center = NSMakePoint(NSMidX(rect), NSMinY(rect) + diameter / 2);
@@ -288,7 +300,7 @@ void MGDrawRing(NSRect rect, double fraction, NSColor *color,
     [track stroke];
 
     if (fraction > 0.001 && !isnan(fraction)) {
-        double f = MIN(1.0, fraction) * MAX(0.0, MIN(1.0, gMGRingSweep));
+ double f = MIN(1.0, fraction) * MAX(0.0, MIN(1.0, gMGRingSweep));
         // 翻转坐标系里角度增大即视觉顺时针，从 12 点（-90°）起算
         NSBezierPath *arc = [NSBezierPath bezierPath];
         [arc appendBezierPathWithArcWithCenter:center radius:radius
@@ -310,21 +322,23 @@ void MGDrawRing(NSRect rect, double fraction, NSColor *color,
     CGFloat totalW = numW + pctW;
     CGFloat nx = center.x - totalW / 2;
     MGDrawText(num, NSMakeRect(nx, center.y - 10, numW + 2, 20), 17, [NSColor labelColor],
-               NSFontWeightSemibold, NSTextAlignmentLeft, YES);
+        NSFontWeightSemibold, NSTextAlignmentLeft, YES);
     if (hasPct) {
-        MGDrawText(@"%", NSMakeRect(nx + numW + 1, center.y + 1, pctW + 2, 12), 10,
-                   MGSecondary(), NSFontWeightMedium,
-                   NSTextAlignmentLeft, NO);
+ MGDrawText(@"%", NSMakeRect(nx + numW + 1, center.y + 1, pctW + 2, 12), 10,
+            MGSecondary(), NSFontWeightMedium,
+            NSTextAlignmentLeft, NO);
     }
 
     if (caption.length) {
-        MGDrawText(caption, NSMakeRect(NSMinX(rect), NSMaxY(rect) - 13, rect.size.width, 13), 9.5,
-                   MGTertiary(), NSFontWeightMedium, NSTextAlignmentCenter, NO);
+ MGDrawText(caption, NSMakeRect(NSMinX(rect), NSMaxY(rect) - 13, rect.size.width, 13), 9.5,
+            MGTertiary(), NSFontWeightMedium, NSTextAlignmentCenter, NO);
     }
 }
 
+/// 分段彩色环：按比例把圆环切成多段，每段一种颜色（参考活动监视器内存构成环）。
+/// fractions 之和可 <1（剩余部分只显示灰色轨道）；value/caption 同 MGDrawRing。
 void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor * const *colors,
-                                int count, NSString *value, NSString *caption) {
+                         int count, NSString *value, NSString *caption) {
     CGFloat diameter = MIN(rect.size.width, rect.size.height - 15);
     CGFloat lw = 9;
     NSPoint center = NSMakePoint(NSMidX(rect), NSMinY(rect) + diameter / 2);
@@ -342,7 +356,7 @@ void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor * const *
     for (int i = 0; i < count; i++) {
         double f = fractions[i];
         if (isnan(f) || f <= 0.0005) continue;
-        f = MIN(1.0, f) * sweep;
+ f = MIN(1.0, f) * sweep;
         double span = 360.0 * f;
         if (span < 0.3) continue;
         NSBezierPath *arc = [NSBezierPath bezierPath];
@@ -365,19 +379,21 @@ void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor * const *
     CGFloat totalW = numW + pctW;
     CGFloat nx = center.x - totalW / 2;
     MGDrawText(num, NSMakeRect(nx, center.y - 10, numW + 2, 20), 17, [NSColor labelColor],
-               NSFontWeightSemibold, NSTextAlignmentLeft, YES);
+        NSFontWeightSemibold, NSTextAlignmentLeft, YES);
     if (hasPct) {
-        MGDrawText(@"%", NSMakeRect(nx + numW + 1, center.y + 1, pctW + 2, 12), 10,
-                   MGSecondary(), NSFontWeightMedium, NSTextAlignmentLeft, NO);
+ MGDrawText(@"%", NSMakeRect(nx + numW + 1, center.y + 1, pctW + 2, 12), 10,
+            MGSecondary(), NSFontWeightMedium, NSTextAlignmentLeft, NO);
     }
     if (caption.length) {
-        MGDrawText(caption, NSMakeRect(NSMinX(rect), NSMaxY(rect) - 13, rect.size.width, 13), 9.5,
-                   MGTertiary(), NSFontWeightMedium, NSTextAlignmentCenter, NO);
+ MGDrawText(caption, NSMakeRect(NSMinX(rect), NSMaxY(rect) - 13, rect.size.width, 13), 9.5,
+            MGTertiary(), NSFontWeightMedium, NSTextAlignmentCenter, NO);
     }
 }
 
+/// 迷你面积图：淡网格 + 渐变填充 + 亮线 + 末端点
+/// fixedMax > 0 时按 0…fixedMax 固定纵轴（叠加多序列必须用同一把尺子）
 void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
-                                  double fixedMax) {
+                           double fixedMax) {
     if (rect.size.width < 10 || rect.size.height < 10) return;
 
     // 整段曲线随相位左移：新样本从右边缘滑入，旧点向左推出，画面永远在动
@@ -399,8 +415,8 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
         if (!isnan(n.doubleValue)) [pts addObject:n];
     }
     if (pts.count < 2) {
-        MGDrawText(@"采集趋势中…", rect, 9.5, MGTertiary(),
-                   NSFontWeightRegular, NSTextAlignmentCenter, NO);
+ MGDrawText(@"采集趋势中…", rect, 9.5, MGTertiary(),
+            NSFontWeightRegular, NSTextAlignmentCenter, NO);
         return;
     }
 
@@ -409,13 +425,13 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
         minV = 0;
         maxV = fixedMax;
     } else {
-        minV = pts.firstObject.doubleValue, maxV = minV;
-        for (NSNumber *n in pts) {
+ minV = pts.firstObject.doubleValue, maxV = minV;
+ for (NSNumber *n in pts) {
             double v = n.doubleValue;
             if (v < minV) minV = v;
             if (v > maxV) maxV = v;
         }
-        if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
+ if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
         double padV = (maxV - minV) * 0.2;
         minV -= padV;
         maxV += padV;
@@ -429,7 +445,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
     NSPoint *xy = malloc(sizeof(NSPoint) * (n + 1));
     for (NSUInteger i = 0; i < n; i++) {
         double k = (pts[i].doubleValue - minV) / (maxV - minV);
-        xy[i + 1] = NSMakePoint(NSMinX(rect) + stepX * i + shift * stepX,
+ xy[i + 1] = NSMakePoint(NSMinX(rect) + stepX * i + shift * stepX,
                                 NSMaxY(rect) - (CGFloat)k * rect.size.height);
     }
     xy[0] = NSMakePoint(xy[1].x - stepX, xy[1].y);
@@ -438,7 +454,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
     NSBezierPath *line = [NSBezierPath bezierPath];
     [line moveToPoint:xy[0]];
     for (NSUInteger i = 1; i < total; i++) {
-        NSPoint mid = NSMakePoint((xy[i - 1].x + xy[i].x) / 2, (xy[i - 1].y + xy[i].y) / 2);
+ NSPoint mid = NSMakePoint((xy[i - 1].x + xy[i].x) / 2, (xy[i - 1].y + xy[i].y) / 2);
         [line curveToPoint:mid controlPoint1:xy[i - 1] controlPoint2:xy[i - 1]];
     }
     [line lineToPoint:xy[total - 1]];
@@ -447,7 +463,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
     [area moveToPoint:NSMakePoint(NSMinX(rect), NSMaxY(rect))];
     [area lineToPoint:xy[0]];
     for (NSUInteger i = 1; i < total; i++) {
-        NSPoint mid = NSMakePoint((xy[i - 1].x + xy[i].x) / 2, (xy[i - 1].y + xy[i].y) / 2);
+ NSPoint mid = NSMakePoint((xy[i - 1].x + xy[i].x) / 2, (xy[i - 1].y + xy[i].y) / 2);
         [area curveToPoint:mid controlPoint1:xy[i - 1] controlPoint2:xy[i - 1]];
     }
     [area lineToPoint:xy[total - 1]];
@@ -477,7 +493,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
         CGFloat bx = NSMinX(rect) - bandW + sweep * (rect.size.width + bandW * 2);
         [NSGraphicsContext saveGraphicsState];
         [area addClip];
-        NSGradient *shine = MGGradient(color, @[[color colorWithAlphaComponent:0.0],
+ NSGradient *shine = MGGradient(color, @[[color colorWithAlphaComponent:0.0],
                                                [color colorWithAlphaComponent:0.26],
                                                [color colorWithAlphaComponent:0.16],
                                                [color colorWithAlphaComponent:0.0]], 2);
@@ -488,7 +504,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
         CGFloat scanX = NSMinX(rect) + sweep * rect.size.width;
         static NSGradient *scan;
         static dispatch_once_t scanOnce;
-        dispatch_once(&scanOnce, ^{
+ dispatch_once(&scanOnce, ^{
             scan = [[NSGradient alloc] initWithColors:@[
                 [NSColor colorWithWhite:1.0 alpha:0.0],
                 [NSColor colorWithWhite:1.0 alpha:0.13],
@@ -497,7 +513,7 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
         });
         [scan drawInRect:NSMakeRect(scanX - 7, NSMinY(rect), 14, rect.size.height) angle:0];
         [[NSColor colorWithWhite:1.0 alpha:0.16] setFill];
-        NSRectFillUsingOperation(NSMakeRect(scanX - 0.5, NSMinY(rect), 1, rect.size.height),
+ NSRectFillUsingOperation(NSMakeRect(scanX - 0.5, NSMinY(rect), 1, rect.size.height),
                                  NSCompositingOperationSourceOver);
     }
 
@@ -517,6 +533,7 @@ void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
     MGDrawSparklineScaled(values, rect, color, 0);
 }
 
+/// 国家码徽章：emoji 国旗在离屏渲染里会落成方框，改用两字母胶囊，任何环境都可读
 void MGDrawCountryBadge(NSString *code, NSPoint p) {
     if (code.length != 2) return;
     NSRect r = NSMakeRect(p.x, p.y, 20, 13);
@@ -524,9 +541,10 @@ void MGDrawCountryBadge(NSString *code, NSPoint p) {
     [[NSColor colorWithWhite:1.0 alpha:0.13] setFill];
     [bp fill];
     MGDrawText([code uppercaseString], r, 9, [NSColor labelColor],
-               NSFontWeightMedium, NSTextAlignmentCenter, NO);
+        NSFontWeightMedium, NSTextAlignmentCenter, NO);
 }
 
+#pragma mark - 格式化
 NSString *MGWatts(double w) {
     if (isnan(w)) return @"—";
     return fabs(w) < 10 ? [NSString stringWithFormat:@"%.2f", w]
@@ -538,8 +556,10 @@ NSString *MGTemp(double t) {
     return [NSString stringWithFormat:@"%.1f", t];
 }
 
+#pragma mark - 功率分流图
+/// 一条桑基带：左端 x0 上沿 yA0 / 下沿 yA1，右端 x1 上沿 yB0 / 下沿 yB1
 void MGDrawFlowRibbon(CGFloat x0, CGFloat yA0, CGFloat yA1,
-                             CGFloat x1, CGFloat yB0, CGFloat yB1, NSColor *color) {
+                      CGFloat x1, CGFloat yB0, CGFloat yB1, NSColor *color) {
     CGFloat mx = (x0 + x1) * 0.5;
     NSBezierPath *p = [NSBezierPath bezierPath];
     [p moveToPoint:NSMakePoint(x0, yA0)];
@@ -557,9 +577,12 @@ void MGDrawFlowRibbon(CGFloat x0, CGFloat yA0, CGFloat yA1,
     [g drawInBezierPath:p angle:0];
 }
 
+/// 功率分流：左侧一条输入母线，右侧按瓦数分给 CPU/GPU/ANE/DRAM/其他/电池。
+/// 带宽 ∝ 瓦数；所有分支之和 = 输入，差额并进「其他」，保证图是闭合的。
+/// inputW = 适配器输入（用电池时是放电功率），sysW = 系统侧总功耗。
 void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
-                            double cpuW, double gpuW, double aneW, double dramW,
-                            double battW, BOOL onAC) {
+                     double cpuW, double gpuW, double aneW, double dramW,
+                     double battW, BOOL onAC) {
     if (box.size.height < 40 || box.size.width < 120) return;
 
     double cpu = isnan(cpuW) ? 0 : MAX(0.0, cpuW);
@@ -580,12 +603,12 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
 
     double ws[6] = {cpu, gpu, ane, dram, other, batt};
     NSColor *cols[6] = {
-        MGRGB(0.36, 0.72, 0.97),   // CPU 蓝
-        MGAccentViolet(),          // GPU 紫
-        MGAccentWarm(),            // ANE 橙
-        MGRGB(0.34, 0.82, 0.72),   // DRAM 青
-        MGRGB(0.56, 0.58, 0.64),   // 其他 灰（屏幕/SSD/风扇/转换损耗）
-        MGAccentBatt(),            // 电池 绿
+ MGRGB(0.36, 0.72, 0.97),   // CPU 蓝
+ MGAccentViolet(),          // GPU 紫
+ MGAccentWarm(),            // ANE 橙
+ MGRGB(0.34, 0.82, 0.72),   // DRAM 青
+ MGRGB(0.56, 0.58, 0.64),   // 其他 灰（屏幕/SSD/风扇/转换损耗）
+ MGAccentBatt(),            // 电池 绿
     };
     const char *names[6] = {"CPU", "GPU", "ANE", "DRAM", "其他", "电池"};
     BOOL used[6] = {YES, YES, YES, YES, YES, batt > 0.02};
@@ -593,8 +616,8 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
     double total = 0;
     for (int i = 0; i < 6; i++) if (used[i]) total += ws[i];
     if (total < 0.05) {
-        MGDrawText(@"采集趋势中…", box, 9.5, MGTertiary(),
-                   NSFontWeightRegular, NSTextAlignmentCenter, NO);
+ MGDrawText(@"采集趋势中…", box, 9.5, MGTertiary(),
+            NSFontWeightRegular, NSTextAlignmentCenter, NO);
         return;
     }
 
@@ -608,14 +631,14 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
     CGFloat sum = 0;
     for (int i = 0; i < 6; i++) {
         if (!used[i]) continue;
-        hs[i] = MAX(minH, avail * (CGFloat)(ws[i] / total));
+ hs[i] = MAX(minH, avail * (CGFloat)(ws[i] / total));
         sum += hs[i];
     }
     if (sum > avail) {
-        CGFloat excess = sum - avail, flexible = 0;
+ CGFloat excess = sum - avail, flexible = 0;
         for (int i = 0; i < 6; i++) if (used[i] && hs[i] > minH) flexible += hs[i] - minH;
-        if (flexible > 0.001) {
-            for (int i = 0; i < 6; i++) {
+ if (flexible > 0.001) {
+     for (int i = 0; i < 6; i++) {
                 if (!used[i] || hs[i] <= minH) continue;
                 hs[i] -= excess * (hs[i] - minH) / flexible;
             }
@@ -631,7 +654,7 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
 
     NSColor *srcColor = onAC ? MGAccentPower() : MGAccentBatt();
     NSBezierPath *src = [NSBezierPath bezierPathWithRoundedRect:
-                         NSMakeRect(sx, NSMinY(box), barW, box.size.height)
+                  NSMakeRect(sx, NSMinY(box), barW, box.size.height)
                                                        xRadius:barW / 2 yRadius:barW / 2];
     [srcColor setFill];
     [src fill];
@@ -646,7 +669,7 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
     CGFloat centers[6] = {0};
     {
         CGFloat cy0 = NSMinY(box);
-        for (int i = 0; i < 6; i++) {
+ for (int i = 0; i < 6; i++) {
             if (!used[i]) continue;
             centers[i] = cy0 + hs[i] / 2.0;
             cy0 += hs[i] + nodeGap;
@@ -655,8 +678,8 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
     CGFloat lys[6] = {0};
     {
         CGFloat prev = -1e9;
-        int first = -1, last = -1;
-        for (int i = 0; i < 6; i++) {
+ int first = -1, last = -1;
+ for (int i = 0; i < 6; i++) {
             if (!used[i]) continue;
             CGFloat ly = centers[i] - labelTextH / 2.0;
             if (ly < prev + labelMinStep) ly = prev + labelMinStep;
@@ -668,10 +691,10 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
         // 底部溢出：整排上移，而不是把最后一行夹在边框上；顺便给下面的注释留 4pt
         CGFloat bottomLimit = NSMaxY(box) - 4 - labelTextH;
         CGFloat over = lys[last] - bottomLimit;
-        if (over > 0) {
+ if (over > 0) {
             for (int i = 0; i < 6; i++) if (used[i]) lys[i] -= over;
         }
-        if (lys[first] < NSMinY(box)) {
+ if (lys[first] < NSMinY(box)) {
             CGFloat d = NSMinY(box) - lys[first];
             for (int i = 0; i < 6; i++) if (used[i]) lys[i] += d;
         }
@@ -681,26 +704,26 @@ void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
         if (!used[i]) continue;
 
         CGFloat h = hs[i];
-        CGFloat tA = y, tB = y + h;                       // 目标节点上下沿
+ CGFloat tA = y, tB = y + h;                       // 目标节点上下沿
         CGFloat sA = NSMinY(box) + box.size.height * (CGFloat)(cum / total);
         CGFloat sB = NSMinY(box) + box.size.height * (CGFloat)((cum + ws[i]) / total);
         cum += ws[i];
 
-        MGDrawFlowRibbon(sx + barW, sA, sB, nodeX, tA, tB, cols[i]);
+ MGDrawFlowRibbon(sx + barW, sA, sB, nodeX, tA, tB, cols[i]);
 
         NSBezierPath *node = [NSBezierPath bezierPathWithRoundedRect:
-                              NSMakeRect(nodeX, tA, nodeW, MAX(2.5, h))
+                       NSMakeRect(nodeX, tA, nodeW, MAX(2.5, h))
                                                            xRadius:nodeW / 2 yRadius:nodeW / 2];
         [cols[i] setFill];
         [node fill];
 
         CGFloat ly = lys[i];
-        NSString *val = [NSString stringWithFormat:@"%@W", MGWatts(ws[i])];
-        MGDrawText([NSString stringWithUTF8String:names[i]],
-                   NSMakeRect(labelX, ly + 1, labelW - 44, 12), 9.5, MGTertiary(),
-                   NSFontWeightRegular, NSTextAlignmentLeft, NO);
-        MGDrawText(val, NSMakeRect(labelX + labelW - 46, ly, 46, 12), 10.5, cols[i],
-                   NSFontWeightSemibold, NSTextAlignmentRight, YES);
+ NSString *val = [NSString stringWithFormat:@"%@W", MGWatts(ws[i])];
+ MGDrawText([NSString stringWithUTF8String:names[i]],
+            NSMakeRect(labelX, ly + 1, labelW - 44, 12), 9.5, MGTertiary(),
+            NSFontWeightRegular, NSTextAlignmentLeft, NO);
+ MGDrawText(val, NSMakeRect(labelX + labelW - 46, ly, 46, 12), 10.5, cols[i],
+            NSFontWeightSemibold, NSTextAlignmentRight, YES);
 
         y = tB + nodeGap;
     }
@@ -727,6 +750,7 @@ NSString *MGUptime(double seconds) {
     return [NSString stringWithFormat:@"%d 分钟", mins];
 }
 
+/// 当前供电状态：区分「电池供电 / 适配器供电 / 适配器顺便给电池充电」
 NSString *MGPowerStateText(MGSnapshot *s) {
     if (!s.battery.external && !s.power.onAC) return @"电池供电中";
     if (s.battery.charging) return @"适配器供电中·充电";

@@ -142,16 +142,16 @@ int MGMainSelfTest(void) {
         NSUInteger shown = MIN((NSUInteger)5, s.topProcesses.count);
         for (NSUInteger i = 0; i < shown; i++) {
             MGProcessInfo *p = s.topProcesses[i];
-            printf("  %-32s %7.1f MB  %5.1f%%\n", p.name.UTF8String,
-                   p.footprint / 1048576.0, p.cpuPercent);
+            printf("  %-30s 驻留%7.1f MB 足迹%7.1f MB  %5.1f%%\n", p.name.UTF8String,
+                   p.residentBytes / 1048576.0, p.footprint / 1048576.0, p.cpuPercent);
         }
 
         printf("\n[进程 Top 5（CPU）]\n");
         NSUInteger cpuShown = MIN((NSUInteger)5, s.topCPUProcesses.count);
         for (NSUInteger i = 0; i < cpuShown; i++) {
             MGProcessInfo *p = s.topCPUProcesses[i];
-            printf("  %-32s %7.1f MB  %5.1f%%\n", p.name.UTF8String,
-                   p.footprint / 1048576.0, p.cpuPercent);
+            printf("  %-30s 驻留%7.1f MB 足迹%7.1f MB  %5.1f%%\n", p.name.UTF8String,
+                   p.residentBytes / 1048576.0, p.footprint / 1048576.0, p.cpuPercent);
         }
 
         printf("\n");

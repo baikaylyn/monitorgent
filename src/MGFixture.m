@@ -1,0 +1,288 @@
+//
+//  MGFixture.m
+//  MonitorGent
+//
+//  测试专用：确定性快照 + 确定性历史曲线，供 --render-fixture 生成金标 PNG。
+//  任何数值改动都会改变金标，改动前先确认是不是有意的。
+//
+
+#import "MGFixture.h"
+
+static MGProcessInfo *FixtureProc(int pid, NSString *name, uint64_t footprint,
+                                  uint64_t resident, double cpu) {
+    MGProcessInfo *p = [[MGProcessInfo alloc] init];
+    p.pid = pid;
+    p.name = name;
+    p.footprint = footprint;
+    p.residentBytes = resident;
+    p.cpuPercent = cpu;
+    p.icon = nil;
+    return p;
+}
+
+static MGVolumeInfo *FixtureVolume(NSString *name, uint64_t total, uint64_t freeB) {
+    MGVolumeInfo *v = [[MGVolumeInfo alloc] init];
+    v.name = name;
+    v.totalBytes = total;
+    v.freeBytes = freeB;
+    return v;
+}
+
+static MGTempReading *FixtureTemp(NSString *key, NSString *label, int group, double value) {
+    MGTempReading *t = [[MGTempReading alloc] init];
+    t.key = key;
+    t.label = label;
+    t.group = group;
+    t.value = value;
+    return t;
+}
+
+MGSnapshot *MGFixtureSnapshot(void) {
+    MGSnapshot *s = [[MGSnapshot alloc] init];
+
+    // ---- 功率（结构体成员不能直接赋值，先填局部再整体写回）----
+    MGPower pwr;
+    memset(&pwr, 0, sizeof(pwr));
+    pwr.wallW = 45.2;
+    pwr.systemLoadW = 41.8;
+    pwr.batteryW = 3.4;
+    pwr.cpuW = 18.6;
+    pwr.gpuW = 2.1;
+    pwr.aneW = 0.4;
+    pwr.dramW = 3.2;
+    pwr.socW = 24.3;
+    pwr.adapterV = 20.0;
+    pwr.adapterA = 2.26;
+    pwr.onAC = YES;
+    pwr.hasIOReport = YES;
+    s.power = pwr;
+
+    // ---- 温度 ----
+    MGTemps tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.cpuP = 62.4;
+    tmp.cpuE = 58.1;
+    tmp.gpu = 55.7;
+    tmp.battery = 30.5;
+    tmp.ssd = 41.2;
+    tmp.memoryIO = 48.9;
+    tmp.wifi = 39.6;
+    s.temps = tmp;
+
+    MGTempStats stats;
+    memset(&stats, 0, sizeof(stats));
+    MGTempStat g[7] = {
+        {58.2, 61.0, 62.4, 8},
+        {55.0, 57.2, 58.1, 4},
+        {53.8, 55.1, 55.7, 3},
+        {30.1, 30.3, 30.5, 1},
+        {40.6, 40.9, 41.2, 1},
+        {47.5, 48.2, 48.9, 2},
+        {39.1, 39.4, 39.6, 1},
+    };
+    for (int i = 0; i < 7; i++) stats.group[i] = g[i];
+    s.tempStats = stats;
+
+    // ---- 内存 ----
+    MGMemory mem;
+    memset(&mem, 0, sizeof(mem));
+    mem.total = 17179869184ULL;
+    mem.used = 9448928051ULL;
+    mem.available = 7730941133ULL;
+    mem.app = 6442450944ULL;
+    mem.wired = 2147483648ULL;
+    mem.compressed = 858993459ULL;
+    mem.cached = 3221225472ULL;
+    mem.swapUsed = 0;
+    mem.swapTotal = 0;
+    mem.pressure = 1;
+    mem.pressureRaw = 1;
+    mem.freePct = 45;
+    mem.pressurePct = 0.175;
+    s.memory = mem;
+
+    // ---- 分页 ----
+    MGPaging pg;
+    pg.pageInRate = 1210.5;
+    pg.pageOutRate = 640.2;
+    s.paging = pg;
+
+    // ---- 电池 ----
+    MGBattery bat;
+    memset(&bat, 0, sizeof(bat));
+    bat.percent = 74;
+    bat.voltage = 12.68;
+    bat.amperage = 0.27;
+    bat.watts = 3.42;
+    bat.chargeW = 3.4;
+    bat.inputW = 45.2;
+    bat.temperatureC = 30.5;
+    bat.healthPercent = 100.0;
+    bat.hardwarePercent = 72.5;
+    bat.cycleCount = 18;
+    bat.designCycleCount = 1000;
+    bat.designCapacity = 4629;
+    bat.nominalCapacity = 4827;
+    bat.rawMaxCapacity = 4700;
+    bat.currentCapacity = 3406;
+    bat.charging = YES;
+    bat.external = YES;
+    bat.fullyCharged = NO;
+    bat.minutesRemaining = -1;
+    bat.minutesToFull = 62;
+    s.battery = bat;
+    s.hasBattery = YES;
+
+    // ---- 磁盘 / 网络 ----
+    MGDiskIO dk;
+    dk.readBps = 12.3e6;
+    dk.writeBps = 4.8e6;
+    dk.readTotal = 1.2e11;
+    dk.writeTotal = 3.4e11;
+    s.disk = dk;
+
+    MGNetIO nw;
+    nw.downBps = 2.4e6;
+    nw.upBps = 0.36e6;
+    nw.downTotal = 1.8e11;
+    nw.upTotal = 2.2e10;
+    s.net = nw;
+
+    // ---- CPU / GPU ----
+    MGCPULoad cpu;
+    cpu.total = 0.34;
+    cpu.user = 0.24;
+    cpu.system = 0.10;
+    s.cpu = cpu;
+
+    s.gpuUtil = 0.35;
+    s.gpuCoreCount = 10;
+    s.gpuMemUsed = 1.2e9;
+    s.gpuMemAllocated = 2.4e9;
+    s.displayHz = 120.0;
+
+    s.cpuFreqPMHz = 3200;
+    s.cpuFreqPMaxMHz = 4400;
+    s.cpuFreqEMHz = 2100;
+    s.cpuFreqEMaxMHz = 2600;
+
+    // ---- 网络信息 ----
+    s.publicIP = @"203.0.113.42";
+    s.publicIPCountry = @"CN";
+    s.localIP = @"192.168.1.23";
+    s.wifiSSID = @"Fixture-5G";
+    s.pingMs = 12.4;
+    s.pingLoss = 0.0;
+
+    // ---- 每核 ----
+    NSMutableArray *usage = [NSMutableArray array];
+    NSMutableArray *userA = [NSMutableArray array];
+    NSMutableArray *sysA = [NSMutableArray array];
+    for (int i = 0; i < 10; i++) {
+        double u = 0.12 + 0.06 * ((i * 7) % 5);
+        double sy = 0.04 + 0.02 * ((i * 3) % 4);
+        [usage addObject:@(MIN(1.0, u + sy))];
+        [userA addObject:@(u)];
+        [sysA addObject:@(sy)];
+    }
+    s.coreUsage = usage;
+    s.coreUser = userA;
+    s.coreSystem = sysA;
+
+    // ---- 进程（固定名单，便于目视与金标）----
+    s.topProcesses = @[
+        FixtureProc(311, @"FixtureApp", 1.9e9, 1.6e9, 12.4),
+        FixtureProc(418, @"WindowServer", 1.2e9, 0.9e9, 8.1),
+        FixtureProc(902, @"fixture-helper", 0.8e9, 0.7e9, 4.6),
+        FixtureProc(137, @"mds_stores", 0.5e9, 0.4e9, 1.2),
+        FixtureProc(256, @"fixture-daemon", 0.4e9, 0.3e9, 0.8),
+        FixtureProc(77, @"coreaudiod", 0.3e9, 0.3e9, 0.4),
+    ];
+    s.topCPUProcesses = s.topProcesses;
+    s.busiestProcess = s.topProcesses.firstObject;
+
+    // ---- 挂载卷 ----
+    s.volumes = @[
+        FixtureVolume(@"Macintosh HD", 245107195904ULL, 66472083456ULL),
+        FixtureVolume(@"SSD", 477000000000ULL, 34000000000ULL),
+    ];
+
+    // ---- 逐点温度（20 项）----
+    NSMutableArray *readings = [NSMutableArray array];
+    NSString *labels[7] = {@"CPU 性能核心", @"CPU 能效核心", @"GPU", @"电池", @"SSD", @"内存", @"无线"};
+    double base[7] = {60.0, 56.5, 55.0, 30.3, 40.9, 48.2, 39.4};
+    NSString *keys[7] = {@"Tp", @"Te", @"Tg", @"TB", @"TH", @"Tm", @"TW"};
+    for (int i = 0; i < 20; i++) {
+        int grp = i % 7;
+        NSString *key = [NSString stringWithFormat:@"%@%02d", keys[grp], i];
+        NSString *label = [NSString stringWithFormat:@"%@ %d", labels[grp], (i / 7) + 1];
+        [readings addObject:FixtureTemp(key, label, grp, base[grp] + 0.1 * (i % 5))];
+    }
+    s.tempReadings = readings;
+
+    // ---- 系统 ----
+    s.osVersion = @"15.6.0";
+    s.uptimeSeconds = 82641;
+    s.load1 = 2.64;
+    s.load5 = 2.18;
+    s.load15 = 1.97;
+    s.processCount = 486;
+    s.kernelVersion = @"24.6.0";
+    s.modelIdentifier = @"Mac16,12";
+    s.diskFree = 66472083456ULL;
+    s.diskTotal = 245107195904ULL;
+
+    s.timestamp = 1700000000.0;
+    s.chipName = @"Apple M4";
+
+    s.batterySerial = @"FIXTURE0001";
+    s.adapterWatts = 60;
+    s.adapterMaxWatts = 60;
+    s.adapterDesc = @"pd charger";
+    s.lowPowerMode = NO;
+
+    return s;
+}
+
+void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull temp,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull mem,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull cpuUser,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull cpuSystem,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull netDown,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull netUp,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull diskRead,
+                        NSArray<NSNumber *> *_Nullable *_Nonnull diskWrite) {
+    NSMutableArray *pw = [NSMutableArray array];
+    NSMutableArray *tp = [NSMutableArray array];
+    NSMutableArray *mm = [NSMutableArray array];
+    NSMutableArray *cu = [NSMutableArray array];
+    NSMutableArray *cs = [NSMutableArray array];
+    NSMutableArray *nd = [NSMutableArray array];
+    NSMutableArray *nu = [NSMutableArray array];
+    NSMutableArray *dr = [NSMutableArray array];
+    NSMutableArray *dw = [NSMutableArray array];
+
+    for (int i = 0; i < 60; i++) {
+        [pw addObject:@(MAX(0.4, 45.2 + sin(i * 0.42) * 0.9 + sin(i * 0.13) * 1.6))];
+        [tp addObject:@(62.4 - (60 - i) * 0.12 + sin(i * 0.3) * 1.4)];
+        [mm addObject:@(0.55 - (60 - i) * 0.0009)];
+        [cu addObject:@(0.18 + 0.12 * fabs(sin(i * 0.19)))];
+        [cs addObject:@(0.05 + 0.06 * fabs(sin(i * 0.31 + 1.0)))];
+        double burst = (i % 17 < 3) ? 2.4 : 1.0;
+        [nd addObject:@(2.4e6 * burst * (0.55 + 0.45 * fabs(sin(i * 0.17))))];
+        [nu addObject:@(0.36e6 * (0.4 + 0.6 * fabs(sin(i * 0.21 + 1.0))))];
+        [dr addObject:@(12.3e6 * burst * (0.3 + 0.7 * fabs(sin(i * 0.13 + 2.0))))];
+        [dw addObject:@(4.8e6 * (0.25 + 0.75 * fabs(sin(i * 0.19 + 0.4))))];
+    }
+
+    *power = pw;
+    *temp = tp;
+    *mem = mm;
+    *cpuUser = cu;
+    *cpuSystem = cs;
+    *netDown = nd;
+    *netUp = nu;
+    *diskRead = dr;
+    *diskWrite = dw;
+}

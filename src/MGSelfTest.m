@@ -4,6 +4,7 @@
 //
 
 #import "MGSelfTest.h"
+#import "MGFixture.h"
 #import "MGSampler.h"
 #import "MGPanelView.h"
 #import "MGStatusIcon.h"
@@ -175,6 +176,14 @@ int MGMainSelfTest(void) {
 }
 @end
 
+static int MGRenderPanelCommon(MGSnapshot *snap,
+                             NSArray<NSNumber *> *power, NSArray<NSNumber *> *temp,
+                             NSArray<NSNumber *> *mem, NSArray<NSNumber *> *cpuUser,
+                             NSArray<NSNumber *> *cpuSystem, NSArray<NSNumber *> *netDown,
+                             NSArray<NSNumber *> *netUp, NSArray<NSNumber *> *diskRead,
+                             NSArray<NSNumber *> *diskWrite, NSInteger page,
+                             BOOL dark, const char *path);
+
 int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
     @autoreleasepool {
         MGSampler *sampler = [[MGSampler alloc] init];
@@ -224,75 +233,9 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
             [diskWrite addObject:@(writeBase * (0.25 + 0.75 * fabs(sin(i * 0.19 + 0.4))))];
         }
 
-        MGPanelView *panel = [[MGPanelView alloc] initWithFrame:NSMakeRect(0, 0, [MGPanelView panelWidth], 100)];
-        panel.snapshot = snap;
-        panel.powerHistory = power;
-        panel.tempHistory = temp;
-        panel.memoryHistory = mem;
-        panel.cpuUserHistory = cpuUser;
-        panel.cpuSystemHistory = cpuSystem;
-        panel.netDownHistory = netDown;
-        panel.netUpHistory = netUp;
-        panel.diskReadHistory = diskRead;
-        panel.diskWriteHistory = diskWrite;
-        panel.refreshText = @"1.0s";
-        panel.page = (MGPage)page;
-        const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
-        if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);
-
-        // 离屏核对「悬停展开」：MG_HOVER_CARD=ov.power 之类
-        const char *hoverKey = getenv("MG_HOVER_CARD");
-        if (hoverKey && *hoverKey) {
-            [panel forceHoverCard:[NSString stringWithUTF8String:hoverKey]];
-        }
-
-        NSSize size = [panel fittingSizeForSnapshot:snap];
-        panel.frame = NSMakeRect(0, 0, size.width, size.height);
-
-        // 容器负责模拟 popover 的底色，方便看深浅两种外观
-        // 离屏视图既不在窗口里、又没被 display，cacheDisplay 不会触发 drawRect。
-        // 干脆建好 2x 位图上下文后直接调用 drawRect:，绘制代码本身与线上完全一致。
-        panel.appearance = [NSAppearance appearanceNamed:
-                            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-        NSColor *backdrop = dark
-            ? [NSColor colorWithSRGBRed:0.20 green:0.20 blue:0.23 alpha:1.0]
-            : [NSColor colorWithSRGBRed:0.93 green:0.93 blue:0.95 alpha:1.0];
-        panel.renderBackdrop = backdrop;
-        // 离屏没有真实毛玻璃。默认按线上默认的「实心」渲染，才能核对真机观感；
-        // 想单独看玻璃光效时设 MG_RENDER_GLASS=1。
-        panel.glassEnabled = getenv("MG_RENDER_GLASS") ? YES : NO;
-
-        // 面板是翻转坐标系。手写 CTM 翻转绕不过 AppKit 的文字绘制（文字会倒过来），
-        // 必须用 lockFocusFlipped:，让 NSGraphicsContext 自己知道这是翻转环境。
-        // 同时用 performAsCurrentDrawingAppearance 让 dynamicProvider 颜色按 panel 的
-        // appearance 解析，否则浅色模式会把本该是深色的文字渲染成白色（白底白字）。
-        NSImage *canvas = [[NSImage alloc] initWithSize:size];
-        [panel.appearance performAsCurrentDrawingAppearance:^{
-            [canvas lockFocusFlipped:YES];
-            [backdrop setFill];
-            NSRectFill(NSMakeRect(0, 0, size.width, size.height));
-            [panel drawRect:panel.bounds];
-            [canvas unlockFocus];
-        }];
-
-        NSBitmapImageRep *rep = nil;
-        for (NSImageRep *r in canvas.representations) {
-            if ([r isKindOfClass:NSBitmapImageRep.class]) { rep = (NSBitmapImageRep *)r; break; }
-        }
-        if (!rep) {
-            NSData *tiff = [canvas TIFFRepresentation];
-            rep = [NSBitmapImageRep imageRepWithData:tiff];
-        }
-        if (!rep) return 2;
-
-        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (!png) return 3;
-        BOOL ok = [png writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
-        if (ok) {
-            printf("面板已渲染: %s  (%.0f × %.0f, 第 %ld 页)\n", path, size.width, size.height,
-                   (long)page);
-        }
-        return ok ? 0 : 4;
+        return MGRenderPanelCommon(snap, power, temp, mem, cpuUser, cpuSystem,
+                                   netDown, netUp, diskRead, diskWrite,
+                                   page, dark, path);
     }
 }
 
@@ -435,5 +378,94 @@ int MGMainHoverTest(void) {
 
         printf(fails == 0 ? "悬停自检全部通过\n" : "悬停自检失败 %d 项\n", fails);
         return fails ? 1 : 0;
+    }
+}
+
+static int MGRenderPanelCommon(MGSnapshot *snap,
+                             NSArray<NSNumber *> *power, NSArray<NSNumber *> *temp,
+                             NSArray<NSNumber *> *mem, NSArray<NSNumber *> *cpuUser,
+                             NSArray<NSNumber *> *cpuSystem, NSArray<NSNumber *> *netDown,
+                             NSArray<NSNumber *> *netUp, NSArray<NSNumber *> *diskRead,
+                             NSArray<NSNumber *> *diskWrite, NSInteger page,
+                             BOOL dark, const char *path) {
+    @autoreleasepool {
+        MGPanelView *panel = [[MGPanelView alloc] initWithFrame:NSMakeRect(0, 0, [MGPanelView panelWidth], 100)];
+        panel.snapshot = snap;
+        panel.powerHistory = power;
+        panel.tempHistory = temp;
+        panel.memoryHistory = mem;
+        panel.cpuUserHistory = cpuUser;
+        panel.cpuSystemHistory = cpuSystem;
+        panel.netDownHistory = netDown;
+        panel.netUpHistory = netUp;
+        panel.diskReadHistory = diskRead;
+        panel.diskWriteHistory = diskWrite;
+        panel.refreshText = @"1.0s";
+        panel.page = (MGPage)page;
+        const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
+        if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);
+
+        // 离屏核对「悬停展开」：MG_HOVER_CARD=ov.power 之类
+        const char *hoverKey = getenv("MG_HOVER_CARD");
+        if (hoverKey && *hoverKey) {
+            [panel forceHoverCard:[NSString stringWithUTF8String:hoverKey]];
+        }
+
+        NSSize size = [panel fittingSizeForSnapshot:snap];
+        panel.frame = NSMakeRect(0, 0, size.width, size.height);
+
+        // 容器负责模拟 popover 的底色，方便看深浅两种外观
+        // 离屏视图既不在窗口里、又没被 display，cacheDisplay 不会触发 drawRect。
+        // 干脆建好 2x 位图上下文后直接调用 drawRect:，绘制代码本身与线上完全一致。
+        panel.appearance = [NSAppearance appearanceNamed:
+                            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        NSColor *backdrop = dark
+            ? [NSColor colorWithSRGBRed:0.20 green:0.20 blue:0.23 alpha:1.0]
+            : [NSColor colorWithSRGBRed:0.93 green:0.93 blue:0.95 alpha:1.0];
+        panel.renderBackdrop = backdrop;
+        // 离屏没有真实毛玻璃。默认按线上默认的「实心」渲染，才能核对真机观感；
+        // 想单独看玻璃光效时设 MG_RENDER_GLASS=1。
+        panel.glassEnabled = getenv("MG_RENDER_GLASS") ? YES : NO;
+
+        // 面板是翻转坐标系。手写 CTM 翻转绕不过 AppKit 的文字绘制（文字会倒过来），
+        // 必须用 lockFocusFlipped:，让 NSGraphicsContext 自己知道这是翻转环境。
+        // 同时用 performAsCurrentDrawingAppearance 让 dynamicProvider 颜色按 panel 的
+        // appearance 解析，否则浅色模式会把本该是深色的文字渲染成白色（白底白字）。
+        NSImage *canvas = [[NSImage alloc] initWithSize:size];
+        [panel.appearance performAsCurrentDrawingAppearance:^{
+            [canvas lockFocusFlipped:YES];
+            [backdrop setFill];
+            NSRectFill(NSMakeRect(0, 0, size.width, size.height));
+            [panel drawRect:panel.bounds];
+            [canvas unlockFocus];
+        }];
+
+        NSBitmapImageRep *rep = nil;
+        for (NSImageRep *r in canvas.representations) {
+            if ([r isKindOfClass:NSBitmapImageRep.class]) { rep = (NSBitmapImageRep *)r; break; }
+        }
+        if (!rep) {
+            NSData *tiff = [canvas TIFFRepresentation];
+            rep = [NSBitmapImageRep imageRepWithData:tiff];
+        }
+        if (!rep) return 2;
+
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (!png) return 3;
+        BOOL ok = [png writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
+        if (ok) {
+            printf("面板已渲染: %s  (%.0f × %.0f, 第 %ld 页)\n", path, size.width, size.height,
+                   (long)page);
+        }
+        return ok ? 0 : 4;
+    }
+}
+
+int MGRenderFixtureToPNG(const char *path, BOOL dark, NSInteger page) {
+    @autoreleasepool {
+        NSArray<NSNumber *> *power, *temp, *mem, *cu, *cs, *nd, *nu, *dr, *dw;
+        MGFixtureHistories(&power, &temp, &mem, &cu, &cs, &nd, &nu, &dr, &dw);
+        return MGRenderPanelCommon(MGFixtureSnapshot(), power, temp, mem, cu, cs,
+                                   nd, nu, dr, dw, page, dark, path);
     }
 }

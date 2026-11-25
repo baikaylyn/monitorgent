@@ -7,6 +7,8 @@
 //      ./MonitorGent --selftest                    打印一帧全部指标
 //      ./MonitorGent --render-panel out.png [页码]  把面板离屏渲染成 PNG
 //      ./MonitorGent --render-panel-light out.png [页码]
+//      ./MonitorGent --render-fixture out.png [页码]        固定数据渲染（金标用）
+//      ./MonitorGent --render-fixture-light out.png [页码]
 //
 //  页码：0 概览 / 1 内存 / 2 电池 / 3 I/O，默认 0。
 //  离屏渲染走的是与线上完全相同的绘制代码，用于核对排版和出文档截图。
@@ -18,6 +20,9 @@ int MGMainSelfTest(void);
 
 /// dark = YES 按深色外观渲染。成功返回 0。
 int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page);
+
+/// 测试专用：用固定 fixture 快照渲染，输出逐字节稳定，供金标比对。
+int MGRenderFixtureToPNG(const char *path, BOOL dark, NSInteger page);
 
 /// 把温度计低/中/高/临界对照图渲染成 PNG
 int MGRenderTempIconsToPNG(const char *path);

@@ -25,6 +25,13 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--selftest") == 0) return MGMainSelfTest();
             if (strcmp(argv[i], "--battery-probe") == 0) { MGPrintBatteryProbe(); return 0; }
             if (strcmp(argv[i], "--hover-selftest") == 0) return MGMainHoverTest();
+            if ((strcmp(argv[i], "--render-fixture") == 0 ||
+                 strcmp(argv[i], "--render-fixture-light") == 0) && i + 1 < argc) {
+                BOOL dark = (strcmp(argv[i], "--render-fixture") == 0);
+                NSInteger page = 0;
+                if (i + 2 < argc) page = atoi(argv[i + 2]);
+                return MGRenderFixtureToPNG(argv[i + 1], dark, page);
+            }
             if ((strcmp(argv[i], "--render-panel") == 0 ||
                  strcmp(argv[i], "--render-panel-light") == 0) && i + 1 < argc) {
                 BOOL dark = (strcmp(argv[i], "--render-panel") == 0);

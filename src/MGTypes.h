@@ -133,7 +133,8 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 @interface MGProcessInfo : NSObject
 @property (nonatomic) int pid;
 @property (nonatomic, copy) NSString *name;
-@property (nonatomic) uint64_t footprint;   // 物理内存占用，字节
+@property (nonatomic) uint64_t footprint;      // 物理足迹（含框架共享映射，易虚高），字节
+@property (nonatomic) uint64_t residentBytes;  // 驻留内存 RSS，字节（真实在物理内存中的部分）
 @property (nonatomic) double cpuPercent;       // CPU 占用（可 >100，多核累加）
 @property (nonatomic, strong, nullable) NSImage *icon;
 @end

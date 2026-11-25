@@ -45,7 +45,7 @@ typedef struct {
 @implementation MGProcessInfo
 - (instancetype)init {
     self = [super init];
-    if (self) _footprint = 0;
+    if (self) { _footprint = 0; _residentBytes = 0; }
     return self;
 }
 @end
@@ -1062,6 +1062,7 @@ static NSSet<NSString *> *MGHiddenVolumeNames(void) {
         info.pid = pid;
         info.name = name;
         info.footprint = footprint;
+        info.residentBytes = ri.ri_resident_size;
         info.cpuPercent = pct;
 
         // CPU 榜不受 20 MB 内存门槛影响：iStat 那种轻量高占用进程不能被漏掉
@@ -1076,8 +1077,8 @@ static NSSet<NSString *> *MGHiddenVolumeNames(void) {
     free(pids);
 
     [list sortUsingComparator:^NSComparisonResult(MGProcessInfo *a, MGProcessInfo *b) {
-        if (a.footprint > b.footprint) return NSOrderedAscending;
-        if (a.footprint < b.footprint) return NSOrderedDescending;
+        if (a.residentBytes > b.residentBytes) return NSOrderedAscending;
+        if (a.residentBytes < b.residentBytes) return NSOrderedDescending;
         return NSOrderedSame;
     }];
 

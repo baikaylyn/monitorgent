@@ -65,7 +65,6 @@ static NSColor *MGAdaptiveRGB(double dr, double dg, double db,
 MG_CACHED_COLOR(MGCardFill,      MGAdaptive(1.0, 0.09, 1.0, 0.55))
 MG_CACHED_COLOR(MGCardBorder,    MGAdaptive(1.0, 0.11, 0.0, 0.05))
 MG_CACHED_COLOR(MGTrackFill,     MGAdaptive(1.0, 0.10, 0.0, 0.07))
-MG_CACHED_COLOR(MGSelectionFill, MGAdaptive(1.0, 0.16, 1.0, 0.95))
 MG_CACHED_COLOR(MGSecondary,     MGAdaptive(1.0, 0.66, 0.0, 0.60))
 MG_CACHED_COLOR(MGTertiary,      MGAdaptive(1.0, 0.44, 0.0, 0.44))
 MG_CACHED_COLOR(MGSelHover,      MGAdaptive(1.0, 0.06, 0.0, 0.045))
@@ -221,6 +220,14 @@ static NSColor *MGAccentBatt(void)  { return MGRGB(0.32, 0.78, 0.47); }
 static NSColor *MGAccentWarm(void)  { return MGRGB(0.98, 0.65, 0.24); }
 static NSColor *MGAccentDanger(void){ return MGRGB(0.95, 0.35, 0.36); }
 static NSColor *MGAccentViolet(void){ return MGRGB(0.66, 0.52, 0.95); }
+
+/// 系统强调色：跟随 macOS「系统设置 → 外观 → 强调色」，dynamic 颜色深浅自动适配。
+/// 只用于中性交互选中态；分类序列色与绿/橙/红语义色保持固定，保证曲线可区分、状态不失真。
+static NSColor *MGAccentSystemTint(void) {
+    static NSColor *c; static dispatch_once_t once;
+    dispatch_once(&once, ^{ c = [NSColor controlAccentColor]; });
+    return c;
+}
 
 // 内存构成四色（对齐活动监视器内存环的观感：蓝=App、粉=联动、黄=已压缩、灰=可用）
 static NSColor *MGMemApp(void)   { return MGRGB(0.31, 0.58, 1.00); }  // 蓝
@@ -407,6 +414,18 @@ static void MGDrawDot(NSPoint center, CGFloat radius, NSColor *color) {
 }
 
 /// 区间条：底色是量程，亮段是 min–max，圆点是平均值
+/// 由一组温度样本自适应出条形量程：上下留 4°C 余量、按 5°C 取整；
+/// 样本不足时回退 25–100°C。量程不按固定硬件假设，跟随当前实测温度区间伸缩。
+static void MGTempAutoRange(double gMin, double gMax, BOOL hasSample, double *lo, double *hi) {
+    if (!hasSample || isnan(gMin) || isnan(gMax)) { *lo = 25.0; *hi = 100.0; return; }
+    double l = floor((gMin - 4.0) / 5.0) * 5.0;
+    double h = ceil((gMax + 4.0) / 5.0) * 5.0;
+    if (h - l < 20.0) { double mid = (l + h) / 2.0; l = mid - 10.0; h = mid + 10.0; }
+    if (l < 0.0) l = 0.0;
+    if (h > 110.0) h = 110.0;
+    *lo = l; *hi = h;
+}
+
 static void MGDrawRangeBar(NSRect rect, double minV, double maxV, double avgV,
                            double lo, double hi, NSColor *color) {
     if (rect.size.width <= 0 || rect.size.height <= 0) return;
@@ -937,6 +956,7 @@ static NSString *MGRate(double bps) {
     NSInteger _hoverRow;
     NSUInteger _idleTick;
     NSUInteger _tempRowLimit;   // 逐点温度最多显示几行；由 maxHeight 动态收敛
+    NSUInteger _cpuRowLimit;   // CPU 占用排行最多显示几行；由 maxHeight 动态收敛
 
     // 卡片悬停展开：鼠标停在哪张卡上，就把那张卡的详情行摊开。
     // _cardRects/_cardTints 每帧布局时重建，命中测试用的就是上一帧的真实坐标。
@@ -986,6 +1006,7 @@ static NSString *MGRate(double bps) {
         _refreshInterval = 1.0;
         _maxHeight = 0;
         _tempRowLimit = 20;
+        _cpuRowLimit = 6;
         _glassEnabled = YES;
         self.wantsLayer = YES;
     }
@@ -998,12 +1019,19 @@ static NSString *MGRate(double bps) {
 
 - (NSSize)fittingSizeForSnapshot:(MGSnapshot *)snapshot {
     _tempRowLimit = 20;
+    _cpuRowLimit = 6;
     CGFloat h = [self layoutPanel:CGRectMake(0, 0, kMGWidth, 0) snapshot:snapshot draw:NO];
     // 面板太高时 AppKit 会把 popover 整体上移，顶部页签被菜单栏吃掉。
-    // 优先压缩「逐点温度」行数，直到能放进屏幕可见区；页签永远留在最上面。
+    // 先压缩「逐点温度」行数，再压缩「CPU 占用排行」行数，直到能放进屏幕可见区；页签永远留在最上面。
     if (self.maxHeight > 0) {
-        while (h > self.maxHeight && _tempRowLimit > 4) {
-            _tempRowLimit -= 2;
+        while (h > self.maxHeight) {
+            if (_tempRowLimit > 4) {
+                _tempRowLimit -= 2;
+            } else if (_cpuRowLimit > 1) {
+                _cpuRowLimit -= 1;
+            } else {
+                break;
+            }
             h = [self layoutPanel:CGRectMake(0, 0, kMGWidth, 0) snapshot:snapshot draw:NO];
         }
     }
@@ -1666,7 +1694,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             shadow.shadowOffset = NSMakeSize(0, 1);
             [NSGraphicsContext saveGraphicsState];
             [shadow set];
-            [MGSelectionFill() setFill];
+            [MGAccentSystemTint() setFill];
             [sp fill];
             [NSGraphicsContext restoreGraphicsState];
 
@@ -1925,6 +1953,19 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         }
         cy += titleH;
 
+        // 先遍历一遍收集全机温度区间，条形量程按实测自适应（不再写死 25–100°C）
+        double gMin = NAN, gMax = NAN; BOOL hasTemp = NO;
+        for (int i = 0; i < total; i++) {
+            MGTempStat st = s ? s.tempStats.group[rows[i].group] : (MGTempStat){NAN, NAN, NAN, 0};
+            if (st.count > 0 && !isnan(st.min)) {
+                hasTemp = YES;
+                gMin = isnan(gMin) ? st.min : MIN(gMin, st.min);
+                gMax = isnan(gMax) ? st.max : MAX(gMax, st.max);
+            }
+        }
+        double tLo = 25.0, tHi = 100.0;
+        MGTempAutoRange(gMin, gMax, hasTemp, &tLo, &tHi);
+
         int drawn = 0;
         for (int i = 0; i < total; i++) {
             MGTempStat st = s ? s.tempStats.group[rows[i].group] : (MGTempStat){NAN, NAN, NAN, 0};
@@ -1948,9 +1989,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                            NSFontWeightRegular, NSTextAlignmentLeft, NO);
                 NSRect bar = NSMakeRect(cx, ry + cellH - 6, cellW - 6, 3);
                 if (st.count > 1) {
-                    MGDrawRangeBar(bar, st.min, st.max, st.avg, 25.0, 100.0, vc);
+                    MGDrawRangeBar(bar, st.min, st.max, st.avg, tLo, tHi, vc);
                 } else {
-                    MGDrawBar(bar, (v - 25.0) / 75.0, vc);
+                    MGDrawBar(bar, (v - tLo) / (tHi - tLo), vc);
                 }
             }
             drawn++;
@@ -2194,8 +2235,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         NSString *key = @"ov.cpu.procs";
         NSArray<MGProcessInfo *> *procs = s.topCPUProcesses ?: @[];
         const CGFloat titleH = 18, rowH = 27;
+        NSUInteger cpuShown = MIN(procs.count, _cpuRowLimit);
         CGFloat extra = [self hoverExtraForCard:key cells:4];
-        CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)procs.count)
+        CGFloat cardH = kMGCardPad + titleH + rowH * MAX((CGFloat)1, (CGFloat)cpuShown)
                       + kMGCardPad + extra;
 
         CGFloat cardTop = y;
@@ -2206,7 +2248,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(@"CPU 占用排行", NSMakeRect(x0 + kMGCardPad, cy, 160, 14), 10.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(@"% · 内存", NSMakeRect(x0 + cw - kMGCardPad - 100, cy, 100, 14), 10,
+            MGDrawText(@"% · 驻留", NSMakeRect(x0 + cw - kMGCardPad - 100, cy, 100, 14), 10,
                        tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += titleH;
@@ -2219,7 +2261,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                        tertiary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
         }
 
-        for (NSUInteger i = 0; i < procs.count; i++) {
+        for (NSUInteger i = 0; i < cpuShown; i++) {
             MGProcessInfo *p = procs[i];
             CGFloat ry = cy + rowH * i;
             if (!draw) continue;
@@ -2258,11 +2300,11 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             MGDrawText(cpu, NSMakeRect(x0 + cw - kMGCardPad - valueW - memW, ry + 5, valueW - 6, 15),
                        10, p.cpuPercent >= 50 ? MGAccentWarm() : secondary,
                        NSFontWeightMedium, NSTextAlignmentRight, YES);
-            MGDrawText(MGBytesShort((double)p.footprint),
+            MGDrawText(MGBytesShort((double)p.residentBytes),
                        NSMakeRect(x0 + cw - kMGCardPad - memW, ry + 5, memW, 15), 9.5,
                        tertiary, NSFontWeightRegular, NSTextAlignmentRight, YES);
         }
-        cy += rowH * MAX((CGFloat)1, (CGFloat)procs.count);
+        cy += rowH * MAX((CGFloat)1, (CGFloat)cpuShown);
 
         if ([self isCardHovered:key] && draw && s) {
             double sum = 0;
@@ -2444,13 +2486,13 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         if (draw) {
             MGDrawText(@"内存占用排行", NSMakeRect(x0 + kMGCardPad, cy, 160, 14), 10.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(@"CPU · 内存", NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 10,
+            MGDrawText(@"CPU · 驻留/足迹", NSMakeRect(x0 + cw - kMGCardPad - 130, cy, 130, 14), 10,
                        tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += titleH;
 
-        double maxFoot = 0;
-        for (MGProcessInfo *p in procs) maxFoot = MAX(maxFoot, (double)p.footprint);
+        double maxRSS = 0;
+        for (MGProcessInfo *p in procs) maxRSS = MAX(maxRSS, (double)p.residentBytes);
 
         for (NSUInteger i = 0; i < procs.count; i++) {
             MGProcessInfo *p = procs[i];
@@ -2459,9 +2501,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 
             CGFloat iconSize = 16;
 
-            // 相对占比用行背景淡色块表示（先铺底，再画图标与文字）
-            if (maxFoot > 0) {
-                double f = (double)p.footprint / maxFoot;
+            // 相对占比用行背景淡色块表示（先铺底，再画图标与文字）；按驻留内存计，避免足迹虚高
+            if (maxRSS > 0) {
+                double f = (double)p.residentBytes / maxRSS;
                 CGFloat bw = (innerW - 2) * f;
                 NSRect band = NSMakeRect(x0 + kMGCardPad, ry + 2, MAX(bw, 2), rowH - 4);
                 [[MGAccentMem() colorWithAlphaComponent:0.10] setFill];
@@ -2484,8 +2526,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             }
 
             CGFloat nameX = NSMaxX(iconRect) + 8;
-            CGFloat valueW = 60, cpuW = 42;
-            CGFloat nameW = innerW - iconSize - 8 - valueW - cpuW - 12;
+            CGFloat cpuW = 38, rssW = 50, footW = 50;
+            CGFloat nameW = innerW - iconSize - 8 - cpuW - rssW - footW - 12;
             MGDrawText(p.name, NSMakeRect(nameX, ry + 5, nameW, 15), 11,
                        [NSColor labelColor], NSFontWeightRegular, NSTextAlignmentLeft, NO);
 
@@ -2494,14 +2536,19 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 NSString *cpu = p.cpuPercent < 10
                     ? [NSString stringWithFormat:@"%.1f%%", p.cpuPercent]
                     : [NSString stringWithFormat:@"%.0f%%", p.cpuPercent];
-                MGDrawText(cpu, NSMakeRect(x0 + cw - kMGCardPad - valueW - cpuW, ry + 5, cpuW - 6, 15),
+                MGDrawText(cpu, NSMakeRect(x0 + cw - kMGCardPad - footW - rssW - cpuW, ry + 5, cpuW - 6, 15),
                            10, p.cpuPercent >= 50 ? MGAccentWarm() : tertiary,
                            NSFontWeightMedium, NSTextAlignmentRight, YES);
             }
 
-            NSString *val = MGBytesShort((double)p.footprint);
-            MGDrawText(val, NSMakeRect(x0 + cw - kMGCardPad - valueW, ry + 5, valueW, 15), 11,
+            // 驻留内存（RSS，真实在物理内存中的部分，主显）
+            MGDrawText(MGBytesShort((double)p.residentBytes),
+                       NSMakeRect(x0 + cw - kMGCardPad - footW - rssW, ry + 5, rssW, 15), 11,
                        secondary, NSFontWeightMedium, NSTextAlignmentRight, YES);
+            // 物理足迹（含框架共享映射，次要小字对照）
+            MGDrawText(MGBytesShort((double)p.footprint),
+                       NSMakeRect(x0 + cw - kMGCardPad - footW, ry + 6, footW, 13), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, YES);
 
         }
         cy += rowH * rows;
@@ -2511,15 +2558,15 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             double sum = 0;
             MGProcessInfo *maxMem = nil;
             for (MGProcessInfo *p in procs) {
-                sum += (double)p.footprint;
-                if (!maxMem || p.footprint > maxMem.footprint) maxMem = p;
+                sum += (double)p.residentBytes;
+                if (!maxMem || p.residentBytes > maxMem.residentBytes) maxMem = p;
             }
             MGProcessInfo *hot = s.busiestProcess;
             // 半列宽度放不下「进程名 + 数值」，这里只给数值，名字看上面的榜单
             NSArray *cells = @[
-                @[@"上榜合计", procs.count ? MGBytesShort(sum) : @"—"],
+                @[@"驻留合计", procs.count ? MGBytesShort(sum) : @"—"],
                 @[@"进程总数", [NSString stringWithFormat:@"%d", s.processCount]],
-                @[@"最大占用", maxMem ? MGBytesShort((double)maxMem.footprint) : @"—"],
+                @[@"最大驻留", maxMem ? MGBytesShort((double)maxMem.residentBytes) : @"—"],
                 @[@"最忙 CPU", hot ? [NSString stringWithFormat:@"%.0f%%", hot.cpuPercent] : @"—",
                   hot ? MGAccentWarm() : tertiary],
             ];
@@ -3221,7 +3268,19 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         }
         cy += titleH;
 
-        const double kLo = 25.0, kHi = 100.0;
+        // 收集全部分组温度区间，条形量程按实测自适应（不再写死 25–100°C）
+        double sMin = NAN, sMax = NAN; BOOL hasSensor = NO;
+        for (int i = 0; i < rowCount; i++) {
+            MGTempStat st = s.tempStats.group[groups[i].idx];
+            if (st.count > 0 && !isnan(st.min)) {
+                hasSensor = YES;
+                sMin = isnan(sMin) ? st.min : MIN(sMin, st.min);
+                sMax = isnan(sMax) ? st.max : MAX(sMax, st.max);
+            }
+        }
+        double tLo = 25.0, tHi = 100.0;
+        MGTempAutoRange(sMin, sMax, hasSensor, &tLo, &tHi);
+
         for (int i = 0; i < rowCount; i++) {
             MGTempStat st = s.tempStats.group[groups[i].idx];
             CGFloat ry = cy + rowH * i;
@@ -3248,9 +3307,9 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             [MGTrackFill() setFill];
             [tp fill];
 
-            double nMin = MAX(0.0, MIN(1.0, (st.min - kLo) / (kHi - kLo)));
-            double nMax = MAX(0.0, MIN(1.0, (st.max - kLo) / (kHi - kLo)));
-            double nAvg = MAX(0.0, MIN(1.0, (st.avg - kLo) / (kHi - kLo)));
+            double nMin = MAX(0.0, MIN(1.0, (st.min - tLo) / (tHi - tLo)));
+            double nMax = MAX(0.0, MIN(1.0, (st.max - tLo) / (tHi - tLo)));
+            double nAvg = MAX(0.0, MIN(1.0, (st.avg - tLo) / (tHi - tLo)));
             NSColor *c = MGTempColor(st.avg);
 
             [NSGraphicsContext saveGraphicsState];

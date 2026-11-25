@@ -46,11 +46,17 @@ static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
 static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
 static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心
 
-static const NSUInteger kMGHistoryCapacity = 90;
+// 趋势图固定覆盖约 90 秒；点数随刷新间隔换算，间隔慢就少存点、快就多存点，窗口时长保持一致。
+static const NSTimeInterval kMGHistoryWindow = 90.0;
+static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
+    if (interval <= 0) interval = 1.0;
+    return (NSUInteger)MAX(30.0, ceil(kMGHistoryWindow / interval));
+}
 
 @implementation MGAppDelegate {
     NSStatusItem *_statusItem;
     NSPopover *_popover;
+    NSScrollView *_scrollView;
     MGPanelView *_panelView;
 
     MGSampler *_sampler;
@@ -209,9 +215,20 @@ static const CGFloat kMGStatusIconSize = 16;
     NSView *container = [[NSView alloc] initWithFrame:frame];
     container.wantsLayer = YES;
 
+    // 中间夹一层滚动视图：面板高度收敛到屏幕可见区内，内容超高时内部滚动，不再硬裁底部卡片
+    _scrollView = [[NSScrollView alloc] initWithFrame:frame];
+    _scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _scrollView.hasVerticalScroller = NO;
+    _scrollView.hasHorizontalScroller = NO;
+    _scrollView.drawsBackground = NO;
+    _scrollView.borderType = NSNoBorder;
+    _scrollView.automaticallyAdjustsContentInsets = NO;
+    _scrollView.contentView.contentInsets = NSEdgeInsetsZero;
+
     _panelView = [[MGPanelView alloc] initWithFrame:frame];
-    _panelView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [container addSubview:_panelView];
+    _panelView.autoresizingMask = NSViewWidthSizable;   // 宽度随滚动区，高度保持自然全高
+    _scrollView.documentView = _panelView;
+    [container addSubview:_scrollView];
 
     NSViewController *vc = [[NSViewController alloc] init];
     vc.view = container;
@@ -306,17 +323,22 @@ static const CGFloat kMGStatusIconSize = 16;
     CGFloat maxH = screen.visibleFrame.size.height - 24.0;
     _panelView.maxHeight = maxH > 200 ? maxH : 0;
 
-    NSSize size = [_panelView fittingSizeForSnapshot:_lastSnapshot];
-    size.height = MIN(size.height, _panelView.maxHeight > 0 ? _panelView.maxHeight : CGFLOAT_MAX);
-    NSView *container = _panelView.superview;
+    // natural 是内容自然全高（行数已按上限做过收敛）；可视高度收敛到屏幕内，
+    // 超出的部分留在 documentView 里由滚动视图承载，不再硬裁底部卡片。
+    NSSize natural = [_panelView fittingSizeForSnapshot:_lastSnapshot];
+    CGFloat visibleH = MIN(natural.height, _panelView.maxHeight > 0 ? _panelView.maxHeight : CGFLOAT_MAX);
+    NSSize size = NSMakeSize(natural.width, visibleH);
+
+    NSView *container = _scrollView.superview;
     if (container) {
         NSRect cf = container.frame;
         cf.size = size;
         container.frame = cf;
     }
-    NSRect frame = _panelView.frame;
-    frame.size = size;
-    _panelView.frame = frame;
+    _scrollView.frame = container.bounds;
+
+    _panelView.frame = NSMakeRect(0, 0, natural.width, natural.height);
+
     if (fabs(_popover.contentSize.height - size.height) > 0.5) {
         _popover.contentSize = size;
     }
@@ -344,15 +366,16 @@ static const CGFloat kMGStatusIconSize = 16;
     [_netUpHistory addObject:@(snapshot.net.upBps)];
     [_diskReadHistory addObject:@(snapshot.disk.readBps)];
     [_diskWriteHistory addObject:@(snapshot.disk.writeBps)];
-    while (_powerHistory.count > kMGHistoryCapacity)  [_powerHistory removeObjectAtIndex:0];
-    while (_tempHistory.count > kMGHistoryCapacity)   [_tempHistory removeObjectAtIndex:0];
-    while (_memoryHistory.count > kMGHistoryCapacity) [_memoryHistory removeObjectAtIndex:0];
-    while (_cpuUserHistory.count > kMGHistoryCapacity)   [_cpuUserHistory removeObjectAtIndex:0];
-    while (_cpuSystemHistory.count > kMGHistoryCapacity) [_cpuSystemHistory removeObjectAtIndex:0];
-    while (_netDownHistory.count > kMGHistoryCapacity)  [_netDownHistory removeObjectAtIndex:0];
-    while (_netUpHistory.count > kMGHistoryCapacity)    [_netUpHistory removeObjectAtIndex:0];
-    while (_diskReadHistory.count > kMGHistoryCapacity) [_diskReadHistory removeObjectAtIndex:0];
-    while (_diskWriteHistory.count > kMGHistoryCapacity)[_diskWriteHistory removeObjectAtIndex:0];
+    NSUInteger histCap = MGHistoryCapacity(_interval);
+    while (_powerHistory.count > histCap)  [_powerHistory removeObjectAtIndex:0];
+    while (_tempHistory.count > histCap)   [_tempHistory removeObjectAtIndex:0];
+    while (_memoryHistory.count > histCap) [_memoryHistory removeObjectAtIndex:0];
+    while (_cpuUserHistory.count > histCap)   [_cpuUserHistory removeObjectAtIndex:0];
+    while (_cpuSystemHistory.count > histCap) [_cpuSystemHistory removeObjectAtIndex:0];
+    while (_netDownHistory.count > histCap)  [_netDownHistory removeObjectAtIndex:0];
+    while (_netUpHistory.count > histCap)    [_netUpHistory removeObjectAtIndex:0];
+    while (_diskReadHistory.count > histCap) [_diskReadHistory removeObjectAtIndex:0];
+    while (_diskWriteHistory.count > histCap)[_diskWriteHistory removeObjectAtIndex:0];
 
     [self attachProcessIcons:snapshot];
 

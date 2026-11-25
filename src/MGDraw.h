@@ -1,0 +1,48 @@
+//
+//  MGDraw.h
+//  MonitorGent
+//
+//  绘制原语与数值格式化。除液态玻璃外均无状态。
+//  从 MGPanelView.m 抽出（期 2 slice 2A/2B），行为不变。
+//
+
+#import <Cocoa/Cocoa.h>
+#import "MGTypes.h"
+#import "MGTheme.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+void MGDrawLiquidGlass(NSRect b, NSPoint spec, BOOL hasMouse, CGFloat pulse, BOOL dark);
+NSString *MGPressureText(int level);
+void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
+                       NSFontWeight weight, NSTextAlignment align, BOOL mono);
+CGFloat MGTextWidth(NSString *text, CGFloat size, NSFontWeight weight, BOOL mono);
+void MGDrawCard(NSRect rect);
+void MGDrawBar(NSRect rect, double fraction, NSColor *color);
+void MGDrawRingDot(NSPoint center, CGFloat radius, CGFloat width, NSColor *color);
+void MGDrawDot(NSPoint center, CGFloat radius, NSColor *color);
+void MGTempAutoRange(double gMin, double gMax, BOOL hasSample, double *lo, double *hi);
+void MGDrawRangeBar(NSRect rect, double minV, double maxV, double avgV,
+                           double lo, double hi, NSColor *color);
+void MGDrawRing(NSRect rect, double fraction, NSColor *color,
+                       NSString *value, NSString *caption);
+void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor *_Nonnull const *_Nonnull colors,
+                                int count, NSString *value, NSString *caption);
+void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
+                                  double fixedMax);
+void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color);
+void MGDrawCountryBadge(NSString *code, NSPoint p);
+NSString *MGWatts(double w);
+NSString *MGTemp(double t);
+void MGDrawFlowRibbon(CGFloat x0, CGFloat yA0, CGFloat yA1,
+                             CGFloat x1, CGFloat yB0, CGFloat yB1, NSColor *color);
+void MGDrawPowerFlow(NSRect box, double inputW, double sysW,
+                            double cpuW, double gpuW, double aneW, double dramW,
+                            double battW, BOOL onAC);
+NSString *MGGB(uint64_t bytes);
+NSString *MGBytesShort(double b);
+NSString *MGUptime(double seconds);
+NSString *MGPowerStateText(MGSnapshot *s);
+NSString *MGRate(double bps);
+
+NS_ASSUME_NONNULL_END

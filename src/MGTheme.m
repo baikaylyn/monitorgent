@@ -12,112 +12,20 @@ const CGFloat kMGRadius   = 18;    // 卡片圆角
 const CGFloat kMGGap      = 10;    // 卡片间距
 const CGFloat kMGTabH     = 26;    // 页签高度
 
+/// 入场/切页时让环形仪表的弧长从 0 扫到目标值（1 = 不限制）
 CGFloat gMGRingSweep = 1.0;
+/// 0…1 循环，驱动趋势图末端的呼吸光点
 CGFloat gMGPulse = 1.0;
+/// 0…1：新样本到达后趋势图从右向左滑入的进度（1 = 已就位）
 CGFloat gMGScrollPhase = 1.0;
 
-/// 入场/切页时让环形仪表的弧长从 0 扫到目标值（1 = 不限制）
-/// 0…1 循环，驱动趋势图末端的呼吸光点
-/// 0…1：新样本到达后趋势图从右向左滑入的进度（1 = 已就位）
-
 #pragma mark - 颜色
-
-
-
-/// 同上，但按 RGB 给值（压力三色这类彩色文字用；MGAdaptive 只能给灰度）
-
-// 这些颜色每帧要被调用几十次，必须复用实例：
-// NSColor 的 dynamicProvider 每次调用都会新建对象，60/120fps 下就是明显的堆压力。
-#define MG_CACHED_COLOR(name, expr) \
-    NSColor *name(void) { \
-        static NSColor *c; static dispatch_once_t once; \
-        dispatch_once(&once, ^{ c = (expr); }); \
-        return c; \
-    }
-
-MG_CACHED_COLOR(MGCardFill,      MGAdaptive(1.0, 0.09, 1.0, 0.55))
-MG_CACHED_COLOR(MGCardBorder,    MGAdaptive(1.0, 0.11, 0.0, 0.05))
-MG_CACHED_COLOR(MGTrackFill,     MGAdaptive(1.0, 0.10, 0.0, 0.07))
-MG_CACHED_COLOR(MGSecondary,     MGAdaptive(1.0, 0.66, 0.0, 0.60))
-MG_CACHED_COLOR(MGTertiary,      MGAdaptive(1.0, 0.44, 0.0, 0.44))
-MG_CACHED_COLOR(MGSelHover,      MGAdaptive(1.0, 0.06, 0.0, 0.045))
-MG_CACHED_COLOR(MGDivider,       MGAdaptive(1.0, 0.18, 0.0, 0.10))
-
-#pragma mark - 液态玻璃
-
-/// 把一整层液态玻璃画到当前上下文。所有渐变都是 static 缓存，逐帧只做坐标变换，
-/// 不会在 120fps 下反复分配对象。bounds 用翻转坐标系（原点左上，y 向下）。
-
-
-
-/// 系统强调色：跟随 macOS「系统设置 → 外观 → 强调色」，dynamic 颜色深浅自动适配。
-/// 只用于中性交互选中态；分类序列色与绿/橙/红语义色保持固定，保证曲线可区分、状态不失真。
-
-// 内存构成四色（对齐活动监视器内存环的观感：蓝=App、粉=联动、黄=已压缩、灰=可用）
-
-
-// 内存压力三色：与菜单栏压力胶囊、系统语义完全一致（苹果原生 systemGreen/Yellow/Red）。
-// 环是大色块，直接用纯色；文字要另走 MGPressureTextColor，纯黄在浅色底上读不清。
-// 两者都缓存实例——这三个色每帧都会被取用，逐帧 new NSColor 会积堆压力。
-
-// 同一套语义的「文字版」：浅色外观下换成苹果的深色变体，保证对比度
-
-
-#pragma mark - 文字
-
-
-/// 渐变也按 (种类, 颜色) 缓存：每帧每张图新建 NSGradient 是纯浪费
-
-
-
-#pragma mark - 图形
-
-
-
-
-
-/// 区间条：底色是量程，亮段是 min–max，圆点是平均值
-/// 由一组温度样本自适应出条形量程：上下留 4°C 余量、按 5°C 取整；
-/// 样本不足时回退 25–100°C。量程不按固定硬件假设，跟随当前实测温度区间伸缩。
-
-
-
-/// 环形仪表：12 点起顺时针，环心写数值，环下写标题
-
-/// 分段彩色环：按比例把圆环切成多段，每段一种颜色（参考活动监视器内存构成环）。
-/// fractions 之和可 <1（剩余部分只显示灰色轨道）；value/caption 同 MGDrawRing。
-
-/// 迷你面积图：淡网格 + 渐变填充 + 亮线 + 末端点
-/// fixedMax > 0 时按 0…fixedMax 固定纵轴（叠加多序列必须用同一把尺子）
-
-
-/// 国家码徽章：emoji 国旗在离屏渲染里会落成方框，改用两字母胶囊，任何环境都可读
-
-#pragma mark - 格式化
-
-
-
-#pragma mark - 功率分流图
-
-/// 一条桑基带：左端 x0 上沿 yA0 / 下沿 yA1，右端 x1 上沿 yB0 / 下沿 yB1
-
-/// 功率分流：左侧一条输入母线，右侧按瓦数分给 CPU/GPU/ANE/DRAM/其他/电池。
-/// 带宽 ∝ 瓦数；所有分支之和 = 输入，差额并进「其他」，保证图是闭合的。
-/// inputW = 适配器输入（用电池时是放电功率），sysW = 系统侧总功耗。
-
-
-
-/// 当前供电状态：区分「电池供电 / 适配器供电 / 适配器顺便给电池充电」
-
-
-#pragma mark -
-
 NSColor *MGRGB(double r, double g, double b) {
     return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0];
 }
 
 NSColor *MGAdaptive(double darkWhite, double darkAlpha,
-                           double lightWhite, double lightAlpha) {
+                    double lightWhite, double lightAlpha) {
     return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
         NSString *match = [appearance bestMatchFromAppearancesWithNames:
                            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
@@ -127,8 +35,9 @@ NSColor *MGAdaptive(double darkWhite, double darkAlpha,
     }];
 }
 
+/// 同上，但按 RGB 给值（压力三色这类彩色文字用；MGAdaptive 只能给灰度）
 NSColor *MGAdaptiveRGB(double dr, double dg, double db,
-                              double lr, double lg, double lb) {
+                       double lr, double lg, double lb) {
     return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
         NSString *match = [appearance bestMatchFromAppearancesWithNames:
                            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
@@ -137,6 +46,25 @@ NSColor *MGAdaptiveRGB(double dr, double dg, double db,
                     : [NSColor colorWithSRGBRed:lr green:lg blue:lb alpha:1.0];
     }];
 }
+
+// 这些颜色每帧要被调用几十次，必须复用实例：
+// NSColor 的 dynamicProvider 每次调用都会新建对象，60/120fps 下就是明显的堆压力。
+#define MG_CACHED_COLOR(name, expr) \
+    NSColor *name(void) { \
+        static NSColor *c; static dispatch_once_t once; \
+ dispatch_once(&once, ^{ c = (expr); }); \
+        return c; \
+    }
+
+MG_CACHED_COLOR(MGCardFill,    MGAdaptive(1.0, 0.09, 1.0, 0.55))
+MG_CACHED_COLOR(MGCardBorder,  MGAdaptive(1.0, 0.11, 0.0, 0.05))
+MG_CACHED_COLOR(MGTrackFill,   MGAdaptive(1.0, 0.10, 0.0, 0.07))
+MG_CACHED_COLOR(MGSecondary,   MGAdaptive(1.0, 0.66, 0.0, 0.60))
+MG_CACHED_COLOR(MGTertiary,    MGAdaptive(1.0, 0.44, 0.0, 0.44))
+MG_CACHED_COLOR(MGSelHover,    MGAdaptive(1.0, 0.06, 0.0, 0.045))
+MG_CACHED_COLOR(MGDivider,     MGAdaptive(1.0, 0.18, 0.0, 0.10))
+
+#pragma mark - 语义色与字体
 
 NSColor *MGAccentPower(void) { return MGRGB(0.30, 0.76, 0.88); }
 
@@ -152,12 +80,15 @@ NSColor *MGAccentDanger(void){ return MGRGB(0.95, 0.35, 0.36); }
 
 NSColor *MGAccentViolet(void){ return MGRGB(0.66, 0.52, 0.95); }
 
+/// 系统强调色：跟随 macOS「系统设置 → 外观 → 强调色」，dynamic 颜色深浅自动适配。
+/// 只用于中性交互选中态；分类序列色与绿/橙/红语义色保持固定，保证曲线可区分、状态不失真。
 NSColor *MGAccentSystemTint(void) {
     static NSColor *c; static dispatch_once_t once;
     dispatch_once(&once, ^{ c = [NSColor controlAccentColor]; });
     return c;
 }
 
+// 内存构成四色（对齐活动监视器内存环的观感：蓝=App、粉=联动、黄=已压缩、灰=可用）
 NSColor *MGMemApp(void)   { return MGRGB(0.31, 0.58, 1.00); }  // 蓝
 
 NSColor *MGMemWired(void) { return MGRGB(1.00, 0.38, 0.64); }  // 粉
@@ -178,42 +109,47 @@ NSColor *MGTempColor(double t) {
     if (t <= stops[0].t) return MGRGB(stops[0].r, stops[0].g, stops[0].b);
     if (t >= stops[n - 1].t) return MGRGB(stops[n - 1].r, stops[n - 1].g, stops[n - 1].b);
     for (int i = 0; i < n - 1; i++) {
-        if (t <= stops[i + 1].t) {
+ if (t <= stops[i + 1].t) {
             double k = (t - stops[i].t) / (stops[i + 1].t - stops[i].t);
-            return MGRGB(stops[i].r + (stops[i + 1].r - stops[i].r) * k,
-                         stops[i].g + (stops[i + 1].g - stops[i].g) * k,
+     return MGRGB(stops[i].r + (stops[i + 1].r - stops[i].r) * k,
+                  stops[i].g + (stops[i + 1].g - stops[i].g) * k,
                          stops[i].b + (stops[i + 1].b - stops[i].b) * k);
         }
     }
     return MGRGB(0.5, 0.5, 0.5);
 }
 
+// 内存压力三色：与菜单栏压力胶囊、系统语义完全一致（苹果原生 systemGreen/Yellow/Red）。
+// 环是大色块，直接用纯色；文字要另走 MGPressureTextColor，纯黄在浅色底上读不清。
+// 两者都缓存实例——这三个色每帧都会被取用，逐帧 new NSColor 会积堆压力。
 NSColor *MGPressureColor(int level) {
     static NSColor *ok, *warn, *crit;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        ok   = MGRGB(0.204, 0.780, 0.349);   // #34C759
-        warn = MGRGB(1.000, 0.800, 0.000);   // #FFCC00
-        crit = MGRGB(1.000, 0.231, 0.188);   // #FF3B30
+ ok   = MGRGB(0.204, 0.780, 0.349);   // #34C759
+ warn = MGRGB(1.000, 0.800, 0.000);   // #FFCC00
+ crit = MGRGB(1.000, 0.231, 0.188);   // #FF3B30
     });
     if (level >= 4) return crit;
     if (level >= 2) return warn;
     return ok;
 }
 
+// 同一套语义的「文字版」：浅色外观下换成苹果的深色变体，保证对比度
 NSColor *MGPressureTextColor(int level) {
     static NSColor *ok, *warn, *crit;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        ok   = MGAdaptiveRGB(0.204, 0.780, 0.349,  0.141, 0.541, 0.239);  // #34C759 / #248A3D
-        warn = MGAdaptiveRGB(1.000, 0.800, 0.000,  0.749, 0.596, 0.000);  // #FFCC00 / #BF9800
-        crit = MGAdaptiveRGB(1.000, 0.231, 0.188,  0.843, 0.082, 0.082);  // #FF3B30 / #D70015
+ ok   = MGAdaptiveRGB(0.204, 0.780, 0.349,  0.141, 0.541, 0.239);  // #34C759 / #248A3D
+ warn = MGAdaptiveRGB(1.000, 0.800, 0.000,  0.749, 0.596, 0.000);  // #FFCC00 / #BF9800
+ crit = MGAdaptiveRGB(1.000, 0.231, 0.188,  0.843, 0.082, 0.082);  // #FF3B30 / #D70015
     });
     if (level >= 4) return crit;
     if (level >= 2) return warn;
     return ok;
 }
 
+#pragma mark - 文字
 NSFont *MGFont(CGFloat size, NSFontWeight weight, BOOL mono) {
     static NSMutableDictionary<NSString *, NSFont *> *cache;
     static dispatch_once_t once;
@@ -229,6 +165,7 @@ NSFont *MGFont(CGFloat size, NSFontWeight weight, BOOL mono) {
     return font;
 }
 
+/// 渐变也按 (种类, 颜色) 缓存：每帧每张图新建 NSGradient 是纯浪费
 NSGradient *MGGradient(NSColor *color, NSArray<NSColor *> *stops, int kind) {
     static NSMutableDictionary<NSString *, NSGradient *> *cache;
     static dispatch_once_t once;

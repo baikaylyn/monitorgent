@@ -1,15 +1,93 @@
+<p align="center">
+  <img src="assets/icon.png" width="120" alt="MonitorGent 图标">
+</p>
+
 # MonitorGent
 
-macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力、电池健康、I/O。Objective-C，无第三方依赖。
+macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力、电池健康、存储与 I/O。Objective-C / ARC，无第三方依赖，数据全部来自本机 IOKit / sysctl / SMC，不联网。
+
+<p>
+  <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.3-blue">
+  <img alt="bundle" src="https://img.shields.io/badge/bundle-com.wilkins.monitorgent-lightgrey">
+</p>
+
+> 私有仓库：完整源码与构建脚本。公开产品页：<https://github.com/baikaylyn/monitorgent-showcase>
+
+---
+
+## 功能
+
+**菜单栏**
+- 圆环显示内存压力百分比，旁边跟温度，例如 `⬤ 47% ｜ 🌡 29.7°C`
+- 数字用中性色，彩色只留给压力环和温度计
+
+**概览**
+- 整机功率曲线，标注适配器电压 / 电流；CPU 用户 / 系统双色波形
+- SoC 功率分解：CPU / GPU / ANE / DRAM / 其他
+- CPU-P / CPU-E / GPU / 电池 / SSD / 内存温度，逐点标注
+- P 核 / E 核频率与占用、GPU 占用与显存
+
+**内存**
+- 压力环 + 已用环；四段构成条（App / 联动 / 已压缩 / 可用）
+- 多卷存储：内置盘与外接卷分列
+- 进程排行双列：CPU 占比 + 驻留内存（RSS，与 `ps` 口径一致）
+- 「不可回收」按 `(wired + compressed) / total` 计算，压力等级直接读 `kern.memorystatus_vm_pressure_level`
+
+**电池**
+- 电量与健康度双环；适配器输入功率与额定功率
+- 设计 / 最大 / 当前容量、循环次数、电压、电流、充电状态
+
+**网络与 I/O**
+- Wi-Fi SSID、本机地址、公网 IP 与国家码徽章
+- 上下行实时速率、磁盘读写速率
+
+**传感器**
+- CPU-P / CPU-E / GPU / 电池 / SSD / 内存 / 无线温度，显示最低–最高–均值
+
+**其他**
+- 面板高度按屏幕可见区收敛，内容超高时面板内滚动，页签不会被挤出屏幕
+- 开机自启（`SMAppService`，失败自动回退 LaunchAgent）；无 Dock 图标
+
+## 截图
+
+| 概览 | 内存 |
+|---|---|
+| ![概览](.screenshots/p0-dark.png) | ![内存](.screenshots/p1-dark.png) |
+
+| 电池 | 传感器 |
+|---|---|
+| ![电池](.screenshots/p2-dark.png) | ![传感器](.screenshots/p4-dark.png) |
+
+| 菜单栏 | 功率分流 |
+|---|---|
+| ![菜单栏](.screenshots/statusbar.png) | ![功率分流](.screenshots/power-flow-live.png) |
+
+## 构建
 
 ```bash
-./build.sh     # 编译 MonitorGent
-./make-dmg.sh  # 打包 DMG
+./build.sh                  # 编译 MonitorGent.app
+./make-dmg.sh               # 打包 build/MonitorGent-<版本>.dmg
+./build/MonitorGent --selftest
+./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器）
 ```
 
-- 系统要求：macOS 13+（面向 Apple Silicon）
-- 源码：`src/`
-- 数据全部来自本机 IOKit / sysctl / SMC，不联网
+当前版本 **0.9.3（build 17）**，Bundle ID `com.wilkins.monitorgent`，签名 `AgentDeck Local Signing`。
 
-> 本项目文档已冻结：进度、构建与踩坑以 `~/Desktop/0-全项目进度与构建汇总.md` 为准。
-> 公开产品页：<https://github.com/baikaylyn/monitorgent-showcase>
+## 目录
+
+```
+src/                  Objective-C 源码（采样 / 面板绘制 / 网络探针 / 自检）
+Resources/            Info.plist、AppIcon.icns
+assets/               README 用图标
+.screenshots/         面板与菜单栏渲染图
+build/                编译产物与历史 DMG（不入库）
+```
+
+## 隐私
+
+只读取本机传感器与系统计数器，不上传任何数据；公网 IP 走系统 DNS 解析。
+
+---
+
+> 内部说明：进度、构建细节与踩坑记录统一维护在本机汇总文档中，不随仓库分发。

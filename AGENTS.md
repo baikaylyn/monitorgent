@@ -141,13 +141,17 @@ MG_DEBUG_POPOVER=1 ./MonitorGent.app/Contents/MacOS/MonitorGent   # 启动即弹
 - 现有卡片键：`ov.power` `ov.temp` `ov.cpu` `ov.gpu` / `mem.main` `mem.procs` /
   `bat.rings` `bat.power` `bat.cap` `bat.elec` `bat.adapter` / `io.net` `io.disk` / `sen.temp`。
 
-## 当前状态（2026-11-23）
+## 当前状态（2026-11-26）
 
-- 源码与 `/Applications/MonitorGent.app` 已是 **0.9.2（build 11）**，签名有效、进程正常
-- 项目内 `MonitorGent.app` 与 `Resources/Info.plist` 同步到 0.9.2；DMG 只到 0.6（`build/MonitorGent-0.6.dmg`）
-- 未完成：产出 0.9.2 DMG
+- 源码与 `/Applications/MonitorGent.app` 已是 **0.9.5（build 19）**，签名 `AgentDeck Local Signing` 有效、单实例运行
+- `MGPanelView.m` 3,460 → **803**：五页拆成 `MGPanelView+{Overview,Memory,Battery,IO,Sensors}.m`，绘制与配色进 `MGDraw.m` / `MGTheme.m`，ivar 进 `MGPanelViewInternal.h`
+- 回归：`./verify.sh`（10 张 golden 逐像素 + 签名）与 `--selftest` 均绿
+- 0.9.3 备份在 `_backup/MonitorGent-0.9.3-20261126.app`；DMG 仍只到 0.6（`build/MonitorGent-0.6.dmg`）
+- 未完成：真实交互（切页 / 悬停 / 右键菜单）人工点验；产出 0.9.5 DMG
 
 ## 最近变更
+
+- 2026-11-26 v0.9.5：去掉 `MGDrawLiquidGlass` 第 ④ 段「缓慢横移的流光带」（`_pulse` 驱动的斜向扫光），玻璃不再自走；fixture 连拍两次 0 像素差为证。v0.9.4：面板拆分后首次装机（0.9.3 → 0.9.4）。
 
 - 2026-11-23 v0.9.2：**卡片悬停展开详情**（鼠标停在哪张卡就长出一圈描边 + 2~3 行专项数据，覆盖概览/内存/电池/I-O/传感器共 14 张卡）；新增 `--hover-selftest`；修 `mouseExited` 误收卡与「重开面板残留展开」两处；网络延迟的前两次 ping 不再计入丢包（避免刚打开就报 100% 丢包）
 - 2026-11-23 v0.9.1：**修功率数据不及时**（遥测 `PowerTelemetryData` 会冻住几十秒 → 改用 SMC `PDTR`/`VD0R`/`ID0R`；`PSTR` 实为 1 秒前的输入回声，降级为兜底）；概览页新增**功率分流桑基图**（输入 → CPU/GPU/ANE/DRAM/其他/电池，分支相加等于顶部大字）；新增 `--watch N` 实时性核对工具

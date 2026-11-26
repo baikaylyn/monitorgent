@@ -469,37 +469,10 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
 
     NSPoint tip = xy[total - 1];
 
-    // 流光：一条高光带周期性地从左侧扫到右侧，只照亮已填充区域
-    {
-        CGFloat sweep = gMGPulse;
-        CGFloat bandW = rect.size.width * 0.18;
-        CGFloat bx = NSMinX(rect) - bandW + sweep * (rect.size.width + bandW * 2);
-        [NSGraphicsContext saveGraphicsState];
-        [area addClip];
- NSGradient *shine = MGGradient(color, @[[color colorWithAlphaComponent:0.0],
-                                               [color colorWithAlphaComponent:0.26],
-                                               [color colorWithAlphaComponent:0.16],
-                                               [color colorWithAlphaComponent:0.0]], 2);
-        [shine drawInRect:NSMakeRect(bx, NSMinY(rect), bandW, rect.size.height) angle:0];
-        [NSGraphicsContext restoreGraphicsState];
-
-        // 扫描线：一条竖着的细光柱扫过整块图表，动感最直接的来源
-        CGFloat scanX = NSMinX(rect) + sweep * rect.size.width;
-        static NSGradient *scan;
-        static dispatch_once_t scanOnce;
- dispatch_once(&scanOnce, ^{
-            scan = [[NSGradient alloc] initWithColors:@[
-                [NSColor colorWithWhite:1.0 alpha:0.0],
-                [NSColor colorWithWhite:1.0 alpha:0.13],
-                [NSColor colorWithWhite:1.0 alpha:0.0],
-            ]];
-        });
-        [scan drawInRect:NSMakeRect(scanX - 7, NSMinY(rect), 14, rect.size.height) angle:0];
-        [[NSColor colorWithWhite:1.0 alpha:0.16] setFill];
- NSRectFillUsingOperation(NSMakeRect(scanX - 0.5, NSMinY(rect), 1, rect.size.height),
-                                 NSCompositingOperationSourceOver);
-    }
-
+    // 已移除（2026-11-26）：两条随时间自走的图表高光——
+    //   ① 随序列色着色的「流光带」：序列是红色时，整条带子会跟着闪红；
+    //   ② 白色「扫描线」：一根竖光柱整块图表来回扫。
+    // 用户反馈「玻璃面板这个位置时不时闪红色」，两条都拆掉，图表只留数据本身。
     // 末端：雷达波扩散 + 常驻亮点
     CGFloat ping = fmodf((float)gMGPulse * 1.0f, 1.0f);
     CGFloat wave = 0.5f + 0.5f * sinf((float)(gMGPulse * 2 * M_PI));

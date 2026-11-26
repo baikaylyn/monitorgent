@@ -8,7 +8,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.6-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.9.7-blue">
   <img alt="bundle" src="https://img.shields.io/badge/bundle-com.wilkins.monitorgent-lightgrey">
 </p>
 
@@ -74,7 +74,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器）
 ```
 
-当前版本 **0.9.6（build 20）**，Bundle ID `com.wilkins.monitorgent`，签名 `AgentDeck Local Signing`。
+当前版本 **0.9.7（build 21）**，Bundle ID `com.wilkins.monitorgent`，签名 `AgentDeck Local Signing`。
 
 ## 目录
 

@@ -3,3 +3,6 @@ build/
 *.dmg
 MonitorGent.app/
 tests/out/
+
+# 装机前的旧包备份，不进库
+_backup/

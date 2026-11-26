@@ -76,26 +76,9 @@ void MGDrawLiquidGlass(NSRect b, NSPoint spec, BOOL hasMouse, CGFloat pulse, BOO
                                     kCGGradientDrawsBeforeStartLocation);
     }
 
-    // ④ 缓慢横移的流光带：一道窄的斜向亮带，随时间在面板上扫过
-    static NSGradient *sweep;
-    static dispatch_once_t sweepOnce;
-    dispatch_once(&sweepOnce, ^{
-        sweep = [[NSGradient alloc] initWithColors:@[
-            [NSColor colorWithWhite:1.0 alpha:0.0],
-            [NSColor colorWithWhite:1.0 alpha:dark ? 0.055 : 0.16],
-            [NSColor colorWithWhite:1.0 alpha:dark ? 0.10 : 0.26],
-            [NSColor colorWithWhite:1.0 alpha:dark ? 0.055 : 0.16],
-            [NSColor colorWithWhite:1.0 alpha:0.0],
-        ]];
-    });
-    CGFloat bandW = b.size.width * 0.75;
-    CGFloat travel = b.size.width + bandW;
-    CGFloat sweepX = -bandW + fmodf((float)pulse, 1.0f) * travel;
-    [NSGraphicsContext saveGraphicsState];
-    CGContextConcatCTM(cg, CGAffineTransformMake(1, 0, -0.22, 1, sweepX, 0));
-    [sweep drawInRect:NSMakeRect(0, -b.size.height * 0.3, bandW, b.size.height * 1.6)
-               angle:-90];
-    [NSGraphicsContext restoreGraphicsState];
+    // ④ 已移除：原先有一条「缓慢横移的流光带」，随时间在面板上扫过。
+    //    用户反馈玻璃层不要一直动的高光——静下来才像玻璃，不抢数据。
+    //    （保留 pulse 参数是为了不改调用方签名，其它光效与呼吸点仍在用。）
 
     // ⑤ 顶部内缘高光：一道紧贴边缘的亮线向下衰减，是玻璃"厚"的关键
     static NSGradient *topEdgeDark, *topEdgeLight;

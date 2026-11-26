@@ -32,11 +32,15 @@ ICONSET = os.path.join(ROOT, "build", "AppIcon.iconset")
 OUT = os.path.join(ROOT, "Resources", "AppIcon.icns")
 
 
-def rounded_mask(size, radius):
+BOX = (100, 100, 924, 924)   # Apple 标准网格：1024 画布、824 板面
+
+
+def rounded_mask(size, radius, box=BOX):
     mask = Image.new("L", (size * SS, size * SS), 0)
     d = ImageDraw.Draw(mask)
     d.rounded_rectangle(
-        (0, 0, size * SS - 1, size * SS - 1), radius=radius * SS, fill=255
+        (box[0] * SS, box[1] * SS, box[2] * SS - 1, box[3] * SS - 1),
+        radius=radius * SS, fill=255,
     )
     return mask.resize((size, size), Image.LANCZOS)
 
@@ -61,7 +65,7 @@ def build():
 
     # 底板
     bg = vertical_gradient(S, BG_TOP, BG_BOTTOM).convert("RGBA")
-    canvas.paste(bg, (0, 0), rounded_mask(S, 228))
+    canvas.paste(bg, (0, 0), rounded_mask(S, 185))
 
     layer = Image.new("RGBA", (S * SS, S * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -110,15 +114,16 @@ def build():
 
     # 只保留 squircle 范围内的内容
     clipped = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    clipped.paste(layer, (0, 0), rounded_mask(S, 228))
+    clipped.paste(layer, (0, 0), rounded_mask(S, 185))
     canvas = Image.alpha_composite(canvas, clipped)
 
     # 内描边，让底板在浅色 Finder 背景上也有边界
     stroke = Image.new("RGBA", (S * SS, S * SS), (0, 0, 0, 0))
     sd = ImageDraw.Draw(stroke)
     sd.rounded_rectangle(
-        (int(w * 0.008), int(w * 0.008), int(w * 0.992), int(w * 0.992)),
-        radius=int(228 * SS * 0.99),
+        (BOX[0] * SS + int(w * 0.004), BOX[1] * SS + int(w * 0.004),
+         BOX[2] * SS - int(w * 0.004), BOX[3] * SS - int(w * 0.004)),
+        radius=int(185 * SS * 0.99),
         outline=(255, 255, 255, 26),
         width=int(w * 0.005),
     )

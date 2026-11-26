@@ -147,8 +147,8 @@ MG_DEBUG_POPOVER=1 ./MonitorGent.app/Contents/MacOS/MonitorGent   # 启动即弹
 - 0.9.6 去掉趋势图里自走的流光带与扫描线；0.9.7 再去掉末端的雷达波扩散与光斑呼吸，图表彻底静止（离屏两相位 0 差异）
 - `MGPanelView.m` 3,460 → **803**：五页拆成 `MGPanelView+{Overview,Memory,Battery,IO,Sensors}.m`，绘制与配色进 `MGDraw.m` / `MGTheme.m`，ivar 进 `MGPanelViewInternal.h`
 - 回归：`./verify.sh`（10 张 golden 逐像素 + 签名）与 `--selftest` 均绿
-- 0.9.3 备份在 `_backup/MonitorGent-0.9.3-20261126.app`；DMG 仍只到 0.6（`build/MonitorGent-0.6.dmg`）
-- 未完成：真实交互（切页 / 悬停 / 右键菜单）人工点验；产出 0.9.5 DMG
+- 0.9.3 备份在 `_backup/MonitorGent-0.9.3-20261126.app`；DMG 已补齐 **0.9.7**（`build/MonitorGent-0.9.7.dmg`，728 K，11-26 20:52，`hdiutil verify` CRC32 `$625A55A0` VALID，卷内 0.9.7/build 21、签名 PASS）
+- 未完成：真实交互（切页 / 悬停 / 右键菜单）人工点验（DMG 已在 11-26 20:52 补齐到 0.9.7）
 
 ## 最近变更
 

@@ -17,18 +17,18 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.3</string>
+	<string>0.9.4</string>
 	<key>CFBundleVersion</key>
-	<string>17</string>
+	<string>18</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>读取当前 Wi-Fi 名称（SSID）以在面板显示网络信息；不会上传位置。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>本机硬件监测 · 只读采集，不改动任何系统设置</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>读取当前 Wi-Fi 名称（SSID）以在面板显示网络信息；不会上传位置。</string>
 </dict>
 </plist>

@@ -143,7 +143,8 @@ MG_DEBUG_POPOVER=1 ./MonitorGent.app/Contents/MacOS/MonitorGent   # 启动即弹
 
 ## 当前状态（2026-11-26）
 
-- 源码与 `/Applications/MonitorGent.app` 已是 **0.9.5（build 19）**，签名 `AgentDeck Local Signing` 有效、单实例运行
+- 源码与 `/Applications/MonitorGent.app` 已是 **0.9.6（build 20）**，签名 `AgentDeck Local Signing` 有效、单实例运行
+- 0.9.6 去掉趋势图里自走的流光带与扫描线（用户反馈的「闪红」根因），深/浅色一并修复
 - `MGPanelView.m` 3,460 → **803**：五页拆成 `MGPanelView+{Overview,Memory,Battery,IO,Sensors}.m`，绘制与配色进 `MGDraw.m` / `MGTheme.m`，ivar 进 `MGPanelViewInternal.h`
 - 回归：`./verify.sh`（10 张 golden 逐像素 + 签名）与 `--selftest` 均绿
 - 0.9.3 备份在 `_backup/MonitorGent-0.9.3-20261126.app`；DMG 仍只到 0.6（`build/MonitorGent-0.6.dmg`）

@@ -473,12 +473,8 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
     //   ① 随序列色着色的「流光带」：序列是红色时，整条带子会跟着闪红；
     //   ② 白色「扫描线」：一根竖光柱整块图表来回扫。
     // 用户反馈「玻璃面板这个位置时不时闪红色」，两条都拆掉，图表只留数据本身。
-    // 末端：雷达波扩散 + 常驻亮点
-    CGFloat ping = fmodf((float)gMGPulse * 1.0f, 1.0f);
-    CGFloat wave = 0.5f + 0.5f * sinf((float)(gMGPulse * 2 * M_PI));
-    MGDrawRingDot(tip, 2.6 + ping * 7.5, 1.0,
-                  [color colorWithAlphaComponent:0.30 * (1.0 - ping)]);
-    MGDrawDot(tip, 2.2 + wave * 2.6, [color colorWithAlphaComponent:0.10 + wave * 0.12]);
+    // 末端：常驻亮点。原先还有「雷达波向外扩散」和「光斑呼吸」两个随 pulse 变化的装饰，
+    // 2026-11-26 一并去掉——图表里不再有任何随时间变化的元素，只有数据在动。
     MGDrawDot(tip, 2.4, color);
 
     [NSGraphicsContext restoreGraphicsState];

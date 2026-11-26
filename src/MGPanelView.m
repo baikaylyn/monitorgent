@@ -177,8 +177,12 @@
     if (fabs(dy) > 0.01) CGContextTranslateCTM(ctx, 0, dy);
 
     gMGRingSweep = _animating ? pv : 1.0;
-    gMGPulse = _animating ? _pulse : 1.0;
-    gMGScrollPhase = _animating ? _scrollPhase : 1.0;
+    // 诊断用：离屏渲染时可用 MG_RENDER_PULSE / MG_RENDER_SCROLL 固定相位，
+    // 便于把「随脉冲变化」的像素与「随数据变化」的像素区分开。
+    const char *dbgPulse = getenv("MG_RENDER_PULSE");
+    const char *dbgScroll = getenv("MG_RENDER_SCROLL");
+    gMGPulse = dbgPulse ? atof(dbgPulse) : (_animating ? _pulse : 1.0);
+    gMGScrollPhase = dbgScroll ? atof(dbgScroll) : (_animating ? _scrollPhase : 1.0);
     [self layoutPanel:self.bounds snapshot:eased draw:YES];
     gMGRingSweep = 1.0;
     gMGScrollPhase = 1.0;

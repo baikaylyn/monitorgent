@@ -7,5 +7,7 @@ tests/out/
 # 装机前的旧包备份，不进库
 _backup/
 
-# 内部 AI 交接文档，不随仓库分发
+# 内部 AI 交接文档 / 进度与构建交接稿，不随仓库分发
 AGENTS.md
+项目进度.md
+MonitorGent-开发与构建文档.md

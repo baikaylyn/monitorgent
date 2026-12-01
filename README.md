@@ -65,6 +65,10 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 > 只截取应用面板，不含桌面；进程名已打码。
 
+## 下载
+
+到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.9.7.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
+
 ## 构建
 
 ```bash

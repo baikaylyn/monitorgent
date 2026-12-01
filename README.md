@@ -9,10 +9,10 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
   <img alt="version" src="https://img.shields.io/badge/version-0.9.7-blue">
-  <img alt="bundle" src="https://img.shields.io/badge/bundle-com.wilkins.monitorgent-lightgrey">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-brightgreen">
 </p>
 
-> 私有仓库：完整源码与构建脚本。公开产品页：<https://github.com/baikaylyn/monitorgent-showcase>
+> 无第三方依赖，数据全部来自本机 IOKit / sysctl / SMC，不联网、不上传。
 
 ---
 
@@ -53,17 +53,17 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 | 概览 | 内存 |
 |---|---|
-| ![概览](.screenshots/p0-dark.png) | ![内存](.screenshots/p1-dark.png) |
+| ![概览](screenshots/panel-overview.png) | ![内存](screenshots/panel-memory.png) |
 
 | 电池 | 传感器 |
 |---|---|
-| ![电池](.screenshots/p2-dark.png) | ![传感器](.screenshots/p4-dark.png) |
+| ![电池](screenshots/panel-battery.png) | ![传感器](screenshots/panel-sensors.png) |
 
 | 菜单栏 | 功率分流 |
 |---|---|
-| ![菜单栏](.screenshots/statusbar.png) | ![功率分流](.screenshots/power-flow-live.png) |
+| ![菜单栏](screenshots/statusbar-live.png) | ![功率分流](screenshots/power-flow.png) |
 
-> 功率分流为实机面板截图（只截应用窗口，不含桌面；进程名已打码）。
+> 只截取应用面板，不含桌面；进程名已打码。
 
 ## 构建
 
@@ -74,7 +74,10 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器）
 ```
 
-当前版本 **0.9.7（build 21）**，Bundle ID `com.wilkins.monitorgent`，签名 `AgentDeck Local Signing`。
+当前版本 **0.9.7（build 21）**，Bundle ID `com.wilkins.monitorgent`。
+
+> 签名：默认使用 ad-hoc（`codesign -s -`）。想固定签名身份让自启与授权在重建后保留，
+> `export MONSIGN_ID="你的证书名"` 后再构建。
 
 ## 目录
 
@@ -82,7 +85,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 src/                  Objective-C 源码（采样 / 面板绘制 / 网络探针 / 自检）
 Resources/            Info.plist、AppIcon.icns
 assets/               README 用图标
-.screenshots/         面板与菜单栏渲染图
+screenshots/          面板与菜单栏截图
 build/                编译产物与历史 DMG（不入库）
 ```
 
@@ -90,6 +93,11 @@ build/                编译产物与历史 DMG（不入库）
 
 只读取本机传感器与系统计数器，不上传任何数据；公网 IP 走系统 DNS 解析。
 
----
+## 许可
 
-> 内部说明：进度、构建细节与踩坑记录统一维护在本机汇总文档中，不随仓库分发。
+[MIT](LICENSE)。可以自由使用、修改、分发，包括商用；保留版权声明即可。
+
+## 反馈
+
+- Bug / 建议：GitHub Issues
+- 作者：[@baikaylyn](https://github.com/baikaylyn)

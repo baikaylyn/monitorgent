@@ -8,7 +8,9 @@ cd "$(dirname "$0")"
 
 APP="MonitorGent.app"
 SDK="$(xcrun --show-sdk-path)"
-SIGN_ID="AgentDeck Local Signing"
+# 下面这个证书名是作者本机的自签证书；你的机器上没有它时会自动回退 ad-hoc。
+# 想用固定身份：export MONSIGN_ID="你自己的证书名"
+SIGN_ID="${MONSIGN_ID:-AgentDeck Local Signing}"
 
 echo "== 清理 =="
 # 原地覆盖，不 rm -rf 整个 bundle：安全删除机制会把删掉的 app 挪进废纸篓留残影

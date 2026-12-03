@@ -445,6 +445,54 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
         }
     }
 
+    // ---- 昨日同时段（00:00 → 现在往前推一天），给「今日小结」做同比 ----
+    // 只比同一段钟点内的时间窗，否则「今天半天」会被拿来对「昨天全天」。
+    double yTempMax = NAN, yPowerAvg = NAN;
+    sqlite3_int64 yTempCount = 0, yPowerCount = 0;
+    sqlite3_int64 yMinutes = 0;
+    {
+        time_t nowTs = (time_t)[[NSDate date] timeIntervalSince1970];
+        time_t yFrom = from - 86400, yTo = nowTs - 86400;
+        sqlite3_stmt *ys = NULL;
+        // COUNT(DISTINCT ts/60)：昨天这段时间里「有多少分钟真的有采样」。
+        // 只看首尾跨度会被睡眠/关机造成的空洞骗过去，按分钟数算才是真实覆盖率。
+        const char *ysql = "SELECT COUNT(*), COUNT(DISTINCT (ts / 60)), MIN(ts), MAX(ts), "
+                           "MAX(value), AVG(value) "
+                           "FROM samples WHERE metric = ?1 AND ts >= ?2 AND ts < ?3";
+        if (yTo > yFrom && sqlite3_prepare_v2(_db, ysql, -1, &ys, NULL) == SQLITE_OK) {
+            NSArray<NSString *> *keys = @[MGMetricKey(MGMetricCPUTemp), MGMetricKey(MGMetricPower)];
+            for (NSString *key in keys) {
+                sqlite3_reset(ys);
+                sqlite3_bind_text(ys, 1, key.UTF8String, -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int64(ys, 2, (sqlite3_int64)yFrom);
+                sqlite3_bind_int64(ys, 3, (sqlite3_int64)yTo);
+                if (sqlite3_step(ys) != SQLITE_ROW) continue;
+                sqlite3_int64 n = sqlite3_column_int64(ys, 0);
+                if (n <= 0) continue;
+                sqlite3_int64 minutes = sqlite3_column_int64(ys, 1);
+                if (minutes > yMinutes) yMinutes = minutes;
+                if ([key isEqualToString:MGMetricKey(MGMetricCPUTemp)]) {
+                    yTempCount = n;
+                    yTempMax = sqlite3_column_double(ys, 4);
+                } else {
+                    yPowerCount = n;
+                    yPowerAvg = sqlite3_column_double(ys, 5);
+                }
+            }
+            sqlite3_finalize(ys);
+        }
+        // 覆盖率 = 昨日有采样的分钟数 / 今天已经走过的分钟数。
+        // 覆盖率低说明那段时间库还没开始记、或机器在睡眠，此时宁可不说，也不给错结论。
+        double windowMin = ((double)(time_t)[[NSDate date] timeIntervalSince1970] - (double)from) / 60.0;
+        double cover = 0;
+        if (windowMin >= 5) cover = MIN(1.0, (double)yMinutes / windowMin);
+        out[@"prevTempMax"] = @(yTempMax);
+        out[@"prevPowerAvg"] = @(yPowerAvg);
+        out[@"prevCoverage"] = @(cover);
+        out[@"prevTempCount"] = @(yTempCount);
+        out[@"prevPowerCount"] = @(yPowerCount);
+    }
+
     out[@"tempMax"] = @(tempMax);
     out[@"powerMax"] = @(powerMax);
     out[@"powerMin"] = @(powerMin);
@@ -712,6 +760,9 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
                    today[@"powerAvg"].doubleValue,
                    today[@"batteryFirst"].doubleValue, today[@"batteryLast"].doubleValue,
                    (long)today[@"sampleWindows"].integerValue];
+        // 同比口径是否可用：覆盖率不足时面板会直接说「样本不足」，这里把数字打出来便于核对
+        summary = [summary stringByAppendingFormat:@" · 昨日同比覆盖 %.0f%%",
+                   today[@"prevCoverage"].doubleValue * 100.0];
     }
     NSMutableString *w = [NSMutableString stringWithString:@"近 7 天最高温 "];
     for (NSNumber *n in week) {

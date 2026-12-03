@@ -186,8 +186,8 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
 
     // ---------- 今日小结 ----------
     {
-        const CGFloat headH = 15, statH = 30;
-        CGFloat cardH = kMGCardPad + headH + statH + kMGCardPad;
+        const CGFloat headH = 15, statH = 30, cmpH = 14;
+        CGFloat cardH = kMGCardPad + headH + statH + cmpH + kMGCardPad;
         CGFloat cardTop = y;
 
         if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
@@ -236,6 +236,67 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                            NSFontWeightSemibold, NSTextAlignmentLeft, YES);
                 MGDrawText(item[0], NSMakeRect(sx, cy + 17, colW - 6, 12), 9, tertiary,
                            NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
+
+            // ---- 与昨日同时段同比：一句话给结论，曲线/柱子看形状，这里看方向 ----
+            // 只比「00:00 → 此刻」这一段钟点，昨天也取同一段，避免拿半天对整天。
+            double prevTemp = sum[@"prevTempMax"] ? sum[@"prevTempMax"].doubleValue : NAN;
+            double prevPower = sum[@"prevPowerAvg"] ? sum[@"prevPowerAvg"].doubleValue : NAN;
+            double cover = sum[@"prevCoverage"] ? sum[@"prevCoverage"].doubleValue : 0.0;
+            CGFloat lnY = cardTop + kMGCardPad + headH + statH + 1;
+            BOOL usable = cover >= 0.6 && MGHas(prevTemp) && MGHas(prevPower) && prevPower > 0;
+
+            if (!usable) {
+                MGDrawText(@"昨日同时段数据不足，暂不比较",
+                           NSMakeRect(x0 + kMGCardPad, lnY, innerW, 12), 8.5, tertiary,
+                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            } else {
+                CGFloat cx2 = x0 + kMGCardPad;
+                NSString *lead = @"较昨日同时段";
+                MGDrawText(lead, NSMakeRect(cx2, lnY, MGTextWidth(lead, 8.5, NSFontWeightRegular, NO) + 2, 12),
+                           8.5, tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                cx2 += MGTextWidth(lead, 8.5, NSFontWeightRegular, NO) + 8;
+
+                NSString *dot = @"·";
+                CGFloat dotW = MGTextWidth(dot, 8.5, NSFontWeightRegular, NO);
+
+                // 温度：最高温之差，用绝对度数（温度说百分比没意义）
+                if (MGHas(tempMax)) {
+                    double d = tempMax - prevTemp;
+                    NSString *t;
+                    NSColor *tc = tertiary;
+                    if (fabs(d) < 0.5) {
+                        t = @"温度 持平";
+                    } else {
+                        t = [NSString stringWithFormat:@"温度 %@%.1f°C", d > 0 ? @"+" : @"−", fabs(d)];
+                        tc = d > 0 ? MGAccentDanger() : MGAccentBatt();
+                    }
+                    CGFloat w2 = MGTextWidth(t, 8.5, NSFontWeightMedium, NO) + 2;
+                    MGDrawText(t, NSMakeRect(cx2, lnY, w2, 12), 8.5, tc,
+                               NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                    cx2 += w2;
+
+                    if (MGHas(powerAvg)) {
+                        MGDrawText(dot, NSMakeRect(cx2 + 2, lnY, dotW + 2, 12), 8.5, tertiary,
+                                   NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                        cx2 += dotW + 8;
+                    }
+                }
+
+                // 功率：平均功率之百分比差（功率有单位和量级，百分比更好读）
+                if (MGHas(powerAvg)) {
+                    double pct = (powerAvg - prevPower) / prevPower * 100.0;
+                    NSString *t;
+                    NSColor *tc = tertiary;
+                    if (fabs(pct) < 1.0) {
+                        t = @"功率 持平";
+                    } else {
+                        t = [NSString stringWithFormat:@"功率 %@%.1f%%", pct > 0 ? @"+" : @"−", fabs(pct)];
+                        tc = pct > 0 ? MGAccentDanger() : MGAccentBatt();
+                    }
+                    MGDrawText(t, NSMakeRect(cx2, lnY, innerW - (cx2 - x0 - kMGCardPad), 12), 8.5, tc,
+                               NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                }
             }
         }
 

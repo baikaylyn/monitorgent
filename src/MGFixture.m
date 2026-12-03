@@ -355,6 +355,12 @@ NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void) {
         @"batteryFirst":   @(86.0),
         @"batteryLast":    @(72.0),
         @"sampleWindows":  @(1043),
+        // 昨日同时段：温度与功率都更低一档，展示「这一刻比昨天更烫/更费」的红色结论
+        @"prevTempMax":    @(90.1),
+        @"prevPowerAvg":   @(34.8),
+        @"prevCoverage":   @(0.86),
+        @"prevTempCount":  @(980),
+        @"prevPowerCount": @(980),
     };
 }
 

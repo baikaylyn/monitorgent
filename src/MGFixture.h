@@ -28,12 +28,18 @@ void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
                         NSArray<NSNumber *> *_Nullable *_Nonnull diskRead,
                         NSArray<NSNumber *> *_Nullable *_Nonnull diskWrite);
 
-/// 「历史」页 fixture：4 条回看曲线（key = MGMetric），长度按范围决定。
+/// 「历史」页 fixture：13 条回看曲线（key = MGMetric），长度按范围决定。
 /// 其中整机功率故意留一段 NAN 空洞，用来核对「缺数据断线」的绘制。
 NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixtureHistorySeries(MGHistoryRange range);
 
 /// 「历史」页 fixture：一个正在降频的状态（文案与数值固定）
 MGThrottleState *MGFixtureThrottle(void);
+
+/// 「历史」页 fixture：今日小结（固定数值）
+NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void);
+
+/// 「历史」页 fixture：库页脚文字
+NSString *MGFixtureStorageText(void);
 
 /// 「历史」页 fixture：三条告警（时间戳固定，仅用于排版核对）
 NSArray<MGAlertEvent *> *MGFixtureAlerts(void);

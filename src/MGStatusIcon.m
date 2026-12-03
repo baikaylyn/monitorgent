@@ -296,7 +296,8 @@ static void MGStatusDrawText(NSString *s, CGFloat x, CGFloat h, CGFloat w,
 
 NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ringText,
                                 BOOL showThermometer, double tempC, BOOL batteryTemp,
-                                NSString *tempText, CGFloat ringSize, CGFloat scale, BOOL dark) {
+                                NSString *tempText, CGFloat ringSize, CGFloat scale, BOOL dark,
+                                BOOL alert) {
     // 菜单栏排布：压力胶囊 压力数 ｜ 温度计 温度数
     // 文字也画进位图里，是为了能精确控制"图标-数字-分隔线"的节奏；
     // NSStatusItem 只有一个 image + 一个 attributedTitle，做不到图标夹在文字中间。
@@ -352,6 +353,21 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ri
     // 把「图标 → 数字」的间距吃掉，数字会贴到胶囊上。
     MGDrawGaugePill(NSMakeRect(ringX, 0, pillW, ringSize), ringFrac,
                     MGPressureRingColor(pressureLevel), dark);
+
+    // 降频红点：贴在胶囊右上角外侧，不改变整体宽度预算（menu bar 已经很挤）
+    if (alert) {
+        CGFloat d = MAX(2.6, ringSize * 0.20);
+        NSRect dotRect = NSMakeRect(ringX + pillW - d * 0.35, ringSize - d * 0.75, d, d);
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:dotRect];
+        // 先垫一圈背景色描边，避免压在浅色壁纸上糊掉
+        NSColor *halo = dark ? [NSColor colorWithWhite:0.10 alpha:1.0]
+                             : [NSColor colorWithWhite:0.98 alpha:1.0];
+        NSBezierPath *haloPath = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dotRect, -1.2, -1.2)];
+        [halo setFill];
+        [haloPath fill];
+        [[NSColor colorWithSRGBRed:0.95 green:0.30 blue:0.30 alpha:1.0] setFill];
+        [dot fill];
+    }
 
     // 数字用中性色（跟随菜单栏深浅），颜色只交给胶囊和温度计，
     // 这样和系统自带项目排在一起不突兀；彩色数字在浅色壁纸上尤其脏。

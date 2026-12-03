@@ -35,11 +35,12 @@ NSImage *MGThermometerImage(double celsius, BOOL battery, CGFloat pointSize,
                             CGFloat scale, BOOL dark);
 
 /// 菜单栏合成图：压力胶囊 压力数 ｜ 温度计 温度数（文字一并画进位图，精确控制排布）
-/// ringText / tempText 传 nil 或空串则不占位
+/// ringText / tempText 传 nil 或空串则不占位；alert=YES 在胶囊右上角点一个红点（正在降频）
 NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString * _Nullable ringText,
                                 BOOL showThermometer, double tempC, BOOL batteryTemp,
                                 NSString * _Nullable tempText,
-                                CGFloat ringSize, CGFloat scale, BOOL dark);
+                                CGFloat ringSize, CGFloat scale, BOOL dark,
+                                BOOL alert);
 
 /// 温度计低/中/高对照图（自检用）
 NSImage *MGTempIconSheet(CGFloat cellH);

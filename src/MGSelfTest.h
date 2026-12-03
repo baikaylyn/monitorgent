@@ -39,3 +39,6 @@ int MGMainHistorySelfTest(void);
 
 /// 打一行真实历史库的摘要（样本数、时间跨度），排查「到底有没有在落盘」。
 int MGMainHistoryDump(void);
+
+/// 导出历史库：json=NO 出 CSV（长表：时间,指标,数值），YES 出 JSON。成功返回 0。
+int MGMainHistoryExport(const char *path, BOOL json);

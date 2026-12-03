@@ -289,35 +289,77 @@ void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
 
 NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixtureHistorySeries(MGHistoryRange range) {
     NSUInteger n = MGHistoryRangePoints(range);
-    NSMutableArray<NSNumber *> *power = [NSMutableArray arrayWithCapacity:n];
-    NSMutableArray<NSNumber *> *temp = [NSMutableArray arrayWithCapacity:n];
-    NSMutableArray<NSNumber *> *mem = [NSMutableArray arrayWithCapacity:n];
-    NSMutableArray<NSNumber *> *net = [NSMutableArray arrayWithCapacity:n];
 
     // 越长的范围起伏越大，看起来才像真的历史，而不是同一段曲线的缩放
     double amp = (range == MGHistoryRange1H) ? 1.0 : (range == MGHistoryRange24H ? 1.8 : 2.6);
 
+    NSMutableDictionary<NSNumber *, NSMutableArray<NSNumber *> *> *all = [NSMutableDictionary dictionary];
+    for (int m = 0; m < MGMetricCount; m++) {
+        all[@(m)] = [NSMutableArray arrayWithCapacity:n];
+    }
+
     for (NSUInteger i = 0; i < n; i++) {
         double t = (double)i;
-        [power addObject:@(MAX(0.4, 42.0 + amp * (1.4 * sin(t * 0.21) + 0.9 * sin(t * 0.57 + 1.2))))];
-        [temp addObject:@(58.0 + amp * (2.2 * sin(t * 0.17 + 0.4) + 1.1 * sin(t * 0.63)))];
-        [mem addObject:@(52.0 + amp * (0.8 * sin(t * 0.11 + 2.0) + 0.4 * sin(t * 0.41)))];
+        double s1 = sin(t * 0.21), s2 = sin(t * 0.57 + 1.2), s3 = sin(t * 0.17 + 0.4);
+        double s4 = sin(t * 0.63), s5 = sin(t * 0.11 + 2.0), s6 = sin(t * 0.41);
         double burst = (i % 29 < 4) ? 2.6 : 1.0;
-        [net addObject:@(2.4e6 * burst * (0.5 + 0.5 * fabs(sin(t * 0.19 + 0.7))))];
+
+        double power = MAX(0.4, 42.0 + amp * (1.4 * s1 + 0.9 * s2));
+        double cpuLoad = 26.0 + amp * (9.0 * sin(t * 0.23 + 0.8) + 4.0 * sin(t * 0.79));
+        cpuLoad = MAX(2.0, MIN(96.0, cpuLoad));
+        double cpuTemp = 58.0 + amp * (2.2 * s3 + 1.1 * s4);
+        double battTemp = 34.0 + amp * 1.1 * sin(t * 0.13 + 1.0);
+        double memUsed = 52.0 + amp * (0.8 * s5 + 0.4 * s6);
+        double memPressure = MAX(1.0, 1.4 + amp * 0.6 * sin(t * 0.09 + 2.4));
+        double netDown = 2.4e6 * burst * (0.5 + 0.5 * fabs(sin(t * 0.19 + 0.7)));
+        double netUp = 5.6e4 * (0.4 + 0.6 * fabs(sin(t * 0.31 + 2.1)));
+        double diskRead = 1.1e6 * burst * (0.3 + 0.7 * fabs(sin(t * 0.27 + 1.6)));
+        double diskWrite = 3.4e5 * (0.25 + 0.75 * fabs(sin(t * 0.35 + 0.5)));
+        double battery = MAX(18.0, 74.0 - t * 0.08 + amp * 0.7 * sin(t * 0.07));
+        double health = 97.0 + amp * 0.2 * sin(t * 0.05);
+        double gpu = MAX(1.0, 18.0 + amp * (7.0 * sin(t * 0.15 + 2.6) + 3.0 * sin(t * 0.6)));
+
+        [all[@(MGMetricPower)]          addObject:@(power)];
+        [all[@(MGMetricCPULoad)]        addObject:@(cpuLoad)];
+        [all[@(MGMetricCPUTemp)]        addObject:@(cpuTemp)];
+        [all[@(MGMetricBatteryTemp)]    addObject:@(battTemp)];
+        [all[@(MGMetricMemoryUsed)]     addObject:@(memUsed)];
+        [all[@(MGMetricMemoryPressure)] addObject:@(memPressure)];
+        [all[@(MGMetricNetDown)]        addObject:@(netDown)];
+        [all[@(MGMetricNetUp)]          addObject:@(netUp)];
+        [all[@(MGMetricDiskRead)]       addObject:@(diskRead)];
+        [all[@(MGMetricDiskWrite)]      addObject:@(diskWrite)];
+        [all[@(MGMetricBattery)]        addObject:@(battery)];
+        [all[@(MGMetricBatteryHealth)]  addObject:@(health)];
+        [all[@(MGMetricGPU)]            addObject:@(gpu)];
     }
 
-    // 留一段空洞：核对断线而不是被拉平
+    // 留一段空洞：核对断线而不是被拉平（整机功率 + CPU 温度各一段）
     NSUInteger gapStart = n / 3, gapLen = MAX((NSUInteger)4, n / 20);
     for (NSUInteger i = gapStart; i < MIN(n - 2, gapStart + gapLen); i++) {
-        power[i] = @(NAN);
+        all[@(MGMetricPower)][i] = @(NAN);
+        all[@(MGMetricCPUTemp)][i] = @(NAN);
     }
 
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *out = [NSMutableDictionary dictionary];
+    for (int m = 0; m < MGMetricCount; m++) out[@(m)] = [all[@(m)] copy];
+    return out;
+}
+
+NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void) {
     return @{
-        @(MGMetricPower): power,
-        @(MGMetricCPUTemp): temp,
-        @(MGMetricMemoryUsed): mem,
-        @(MGMetricNetDown): net,
+        @"tempMax":        @(96.4),
+        @"powerMax":       @(48.7),
+        @"powerMin":       @(4.2),
+        @"powerAvg":       @(38.1),
+        @"batteryFirst":   @(86.0),
+        @"batteryLast":    @(72.0),
+        @"sampleWindows":  @(1043),
     };
+}
+
+NSString *MGFixtureStorageText(void) {
+    return @"库 1.2 MB · 样本 1.0 万行 · 保留 7 天";
 }
 
 MGThrottleState *MGFixtureThrottle(void) {

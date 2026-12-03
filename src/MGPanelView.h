@@ -53,6 +53,15 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 用户点了范围 chip；宿主据此重新预取数据后回灌 historySeries
 @property (nonatomic, copy, nullable) void (^onHistoryRangeChanged)(MGHistoryRange range);
 
+/// 「历史」页：今日小结原始数值（tempMax/powerMax/powerAvg/batteryFirst/batteryLast/sampleWindows）
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyTodaySummary;
+
+/// 「历史」页页脚：库体积与样本行数
+@property (nonatomic, copy) NSString *historyStorageText;
+
+/// 用户点了「清空历史」；宿主负责真正清库并回灌空数据
+@property (nonatomic, copy, nullable) void (^onClearHistory)(void);
+
 /// 玻璃风格：YES 让系统毛玻璃透上来，NO 由面板自己铺不透明底
 @property (nonatomic) BOOL glassEnabled;
 

@@ -654,6 +654,29 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 return;
             }
         }
+
+        // 点曲线卡：在同类指标之间轮换（功率↔CPU 占用、下行↔上行……）
+        for (int i = 0; i < 6; i++) {
+            if (!NSPointInRect(p, _metricRects[i])) continue;
+            int len = 0;
+            while (len < 3 && MGHistorySlotMetric(i, len) != MGMetricCount) len++;
+            if (len <= 1) return;
+
+            // 找到当前指标在链上的位置，取下一个
+            int cur = 0;
+            for (int k = 0; k < len; k++) {
+                if (MGHistorySlotMetric(i, k) == _slotMetric[i]) { cur = k; break; }
+            }
+            _slotMetric[i] = MGHistorySlotMetric(i, (cur + 1) % len);
+            [self setNeedsDisplay:YES];
+            return;
+        }
+
+        // 页脚「清空历史」
+        if (NSPointInRect(p, _clearRect)) {
+            if (self.onClearHistory) self.onClearHistory();
+            return;
+        }
     }
 }
 

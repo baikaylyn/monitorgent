@@ -27,6 +27,10 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--hover-selftest") == 0) return MGMainHoverTest();
             if (strcmp(argv[i], "--history-selftest") == 0) return MGMainHistorySelfTest();
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
+            if ((strcmp(argv[i], "--export") == 0 || strcmp(argv[i], "--export-json") == 0)
+                && i + 1 < argc) {
+                return MGMainHistoryExport(argv[i + 1], strcmp(argv[i], "--export-json") == 0);
+            }
             if ((strcmp(argv[i], "--render-fixture") == 0 ||
                  strcmp(argv[i], "--render-fixture-light") == 0) && i + 1 < argc) {
                 BOOL dark = (strcmp(argv[i], "--render-fixture") == 0);
@@ -61,18 +65,26 @@ int main(int argc, const char *argv[]) {
                 // 模拟菜单栏组合：压力胶囊 压力数 ｜ 温度计 温度数（深/浅两行）
                 CGFloat scale = 2.0, iconSize = 18;
                 NSString *pct = @"54%", *temp = @"25.9°C";
-                NSImage *iconDark  = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
-                                                            iconSize, scale, YES);
-                NSImage *iconLight = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
-                                                            iconSize, scale, NO);
-                CGFloat W = MAX(iconDark.size.width, iconLight.size.width) + 32;
+                // 四行：深/浅 × 常态/降频红点，一眼对照红点有没有糊住数字
+                NSImage *rows[4];
+                rows[0] = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
+                                                 iconSize, scale, YES, NO);
+                rows[1] = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
+                                                 iconSize, scale, YES, YES);
+                rows[2] = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
+                                                 iconSize, scale, NO, NO);
+                rows[3] = MGStatusCompositeImage(0.54, 2, pct, YES, 25.9, YES, temp,
+                                                 iconSize, scale, NO, YES);
+                CGFloat W = 0;
+                for (int i = 0; i < 4; i++) W = MAX(W, rows[i].size.width);
+                W += 32;
                 CGFloat rowH = 34;
-                NSImage *canvas = [[NSImage alloc] initWithSize:NSMakeSize(W, rowH * 2)];
+                NSImage *canvas = [[NSImage alloc] initWithSize:NSMakeSize(W, rowH * 4)];
                 [canvas lockFocus];
-                for (int r = 0; r < 2; r++) {
-                    CGFloat y0 = (1 - r) * rowH;   // 第0行在下（深色），第1行在上（浅色）
-                    BOOL dark = (r == 0);
-                    NSImage *icon = dark ? iconDark : iconLight;
+                for (int r = 0; r < 4; r++) {
+                    CGFloat y0 = (3 - r) * rowH;   // 第0行在最上（深色常态）
+                    BOOL dark = (r < 2);
+                    NSImage *icon = rows[r];
                     [[NSColor colorWithSRGBRed:(dark?0.11:0.93) green:(dark?0.11:0.93)
                                          blue:(dark?0.12:0.94) alpha:1] setFill];
                     NSRectFill(NSMakeRect(0, y0, W, rowH));

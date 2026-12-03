@@ -79,6 +79,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGAlerts *_alerts;
     BOOL _historyFetching;
     NSTimeInterval _historyFetchedAt;
+    MGThrottleState *_lastThrottle;      // 每帧缓一份，菜单栏红标与面板共用，别各取一次
 
     MGStatusMode _mode;
     MGStatusExtra _extra;
@@ -288,6 +289,26 @@ static const CGFloat kMGStatusIconSize = 16;
         self->_historyFetchedAt = 0;
         [self prefetchHistoryIfNeeded];
     };
+
+    // 「历史」页页脚：清空库。先问一句，避免误点把 7 天数据一次性扔了。
+    _panelView.onClearHistory = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        NSAlert *ask = [[NSAlert alloc] init];
+        ask.messageText = @"清空历史库？";
+        ask.informativeText = @"会删除本机保存的全部采样与每日电量记录，操作不可撤销。"
+                              @"曲线会立刻变成空的，之后按当前间隔重新积累。";
+        [ask addButtonWithTitle:@"清空"];
+        [ask addButtonWithTitle:@"取消"];
+        ask.alertStyle = NSAlertStyleWarning;
+        if ([ask runModal] != NSAlertFirstButtonReturn) return;
+
+        [self->_history clearAll];
+        self->_historyFetching = NO;
+        self->_historyFetchedAt = 0;
+        [self applyHistorySeriesForRange:self->_panelView.historyRange];
+        [self resizePanelToFit];
+    };
 }
 
 - (void)togglePopover {
@@ -389,6 +410,7 @@ static const CGFloat kMGStatusIconSize = 16;
     // 三条新链路都只吃这一帧，顺序无所谓但必须每帧都喂
     [_history recordSnapshot:snapshot];
     [_throttle observeSnapshot:snapshot];
+    _lastThrottle = [_throttle state];
     [_alerts evaluateSnapshot:snapshot];
 
     // 趋势数据：缺值不补点，避免曲线被拉平
@@ -435,7 +457,7 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.diskWriteHistory = _diskWriteHistory;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
-    _panelView.throttleState = [_throttle state];
+    _panelView.throttleState = _lastThrottle;
     _panelView.alertEvents = [_alerts recentEvents];
 
     if (_popover.isShown) {
@@ -475,6 +497,8 @@ static const CGFloat kMGStatusIconSize = 16;
         if (values.count) series[@(i)] = values;
     }
     _panelView.historySeries = series;
+    _panelView.historyTodaySummary = [_history cachedTodaySummary] ?: @{};
+    _panelView.historyStorageText = [_history storageSummaryText];
 }
 
 /// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
@@ -575,7 +599,8 @@ static const CGFloat kMGStatusIconSize = 16;
     // 胶囊 胶囊数 ｜ 温度计 温度数 —— 全部画进一张图，状态项不再放文字
     NSImage *img = MGStatusCompositeImage(ringFrac, level, ringText,
                                           showThermo, extraTemp, batteryTemp, tempText,
-                                          kMGStatusIconSize, scale, menuDark);
+                                          kMGStatusIconSize, scale, menuDark,
+                                          _lastThrottle.throttled);
     NSMutableArray *desc = [NSMutableArray array];
     [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];

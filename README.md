@@ -47,7 +47,8 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 **历史**
 - 本机 SQLite 落盘（`~/Library/Application Support/MonitorGent/history.db`），保留 7 天
-- 1 小时 / 24 小时 / 7 天三档回看：整机功率、CPU 温度、内存占用、网络下行
+- 1 小时 / 24 小时 / 7 天三档回看：2×3 六张曲线，点卡片可在同类指标间轮换，13 个指标都能看
+- 今日小结（最高温 / 最高功率 / 平均功率 / 当日电量变化）与库体积/行数页脚，支持一键清空
 - 降频判断：负载 > 45% 且 P 核频率低于峰值 88% 且温度 ≥ 88°C 才判定，带迟滞与当日累计
 - 阈值告警 8 条（CPU / 温度 / 内存压力 / 磁盘 / 电量 / 适配器功率 / 公网 IP / 丢包），
   记录常开、系统通知可在右键「历史与告警」里单独开
@@ -89,6 +90,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器 5 历史）
 ./build/MonitorGent --history-selftest        # 历史库 / 降频 / 告警三条链路自检
 ./build/MonitorGent --history-dump            # 看真实历史库里有多少样本
+./build/MonitorGent --export /tmp/mg.csv      # 导出历史库为长表 CSV（--export-json 出 JSON）
 ```
 
 当前版本 **0.9.7（build 21）**，Bundle ID `com.wilkins.monitorgent`。

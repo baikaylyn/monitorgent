@@ -58,6 +58,8 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
 
     NSString *_path;
     NSInteger _sampleCount;
+    NSTimeInterval _lastPrune;          // 上次裁剪的墙钟，满 24 小时再裁一次
+    NSDictionary<NSString *, NSNumber *> *_todaySummary;   // 缓存，随每次 prefetch 更新
     NSString *_dailyWrittenDay;   // 当天已写过 daily 的日期串（"2026-12-03"），跨天自动失效
 }
 
@@ -85,6 +87,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
             _cache[@(r)] = [NSMutableDictionary dictionary];
         }
         _winStart = [NSDate timeIntervalSinceReferenceDate];
+        _lastPrune = [NSDate timeIntervalSinceReferenceDate];
     }
     return self;
 }
@@ -152,6 +155,19 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     sqlite3_exec(_db, daily, NULL, NULL, NULL);
 }
 
+/// 长时间运行的进程也要裁剪：满 24 小时清一次 7 天前的样本
+- (void)pruneIfNeeded {
+    if (!_db) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (_lastPrune > 0 && now - _lastPrune < 86400.0) return;
+    _lastPrune = now;
+
+    dispatch_async(_queue, ^{
+        [self pruneLocked];
+        self->_sampleCount = [self countLocked];
+    });
+}
+
 - (NSInteger)countLocked {
     if (!_db) return 0;
     sqlite3_stmt *st = NULL;
@@ -195,6 +211,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     }
 
     [self recordDailyBatteryFromSnapshot:s];
+    [self pruneIfNeeded];
 
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (now - _winStart < kMGHistoryWindow) return;
@@ -281,8 +298,10 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
                                           from:from to:to bucket:bucket points:points];
             out[@(i)] = series;
         }
+        NSDictionary<NSString *, NSNumber *> *today = [self todaySummaryLocked];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_cache[@(range)] = [out mutableCopy];
+            self->_todaySummary = today;
             if (completion) completion();
         });
     });
@@ -349,6 +368,143 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     };
 }
 
+#pragma mark - 今日小结 / 存储 / 导出
+
+- (NSDictionary<NSString *, NSNumber *> *)todaySummaryLocked {
+    NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
+    if (!_db) return out;
+
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *midnight = [cal startOfDayForDate:[NSDate date]];
+    time_t from = (time_t)[midnight timeIntervalSince1970];
+
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT metric, COUNT(*), MIN(value), MAX(value), AVG(value) "
+                      "FROM samples WHERE ts >= ?1 GROUP BY metric";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) != SQLITE_OK) return out;
+    sqlite3_bind_int64(st, 1, (sqlite3_int64)from);
+
+    double tempMax = NAN, powerMax = NAN, powerMin = NAN, powerAvg = NAN;
+    NSInteger windows = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const unsigned char *m = sqlite3_column_text(st, 0);
+        if (!m) continue;
+        NSString *metric = [NSString stringWithUTF8String:(const char *)m];
+        double mn = sqlite3_column_double(st, 2);
+        double mx = sqlite3_column_double(st, 3);
+        double av = sqlite3_column_double(st, 4);
+        if ([metric isEqualToString:MGMetricKey(MGMetricCPUTemp)]) tempMax = mx;
+        if ([metric isEqualToString:MGMetricKey(MGMetricPower)]) {
+            powerMax = mx; powerMin = mn; powerAvg = av;
+            windows = (NSInteger)sqlite3_column_int64(st, 1);
+        }
+    }
+    sqlite3_finalize(st);
+
+    // 电量：今日第一条与最后一条之差
+    double first = NAN, last = NAN;
+    const char *edge = "SELECT value FROM samples WHERE metric = ?1 AND ts >= ?2 "
+                       "ORDER BY ts %s LIMIT 1";
+    for (int pass = 0; pass < 2; pass++) {
+        char sqlbuf[128];
+        snprintf(sqlbuf, sizeof(sqlbuf), edge, pass == 0 ? "ASC" : "DESC");
+        sqlite3_stmt *e = NULL;
+        if (sqlite3_prepare_v2(_db, sqlbuf, -1, &e, NULL) == SQLITE_OK) {
+            sqlite3_bind_text(e, 1, MGMetricKey(MGMetricBattery).UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(e, 2, (sqlite3_int64)from);
+            if (sqlite3_step(e) == SQLITE_ROW) {
+                double v = sqlite3_column_double(e, 0);
+                if (pass == 0) first = v; else last = v;
+            }
+            sqlite3_finalize(e);
+        }
+    }
+
+    out[@"tempMax"] = @(tempMax);
+    out[@"powerMax"] = @(powerMax);
+    out[@"powerMin"] = @(powerMin);
+    out[@"powerAvg"] = @(powerAvg);
+    out[@"batteryFirst"] = @(first);
+    out[@"batteryLast"] = @(last);
+    out[@"sampleWindows"] = @(windows);
+    return out;
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)cachedTodaySummary {
+    return _todaySummary ?: @{};
+}
+
+- (NSString *)storageSummaryText {
+    // WAL 模式下新增的行先落在 -wal 里，主库文件本身可能还很小；
+    // 只统计 .db 会显示成「库 4 KB」，与实际占用差两个数量级，所以三个文件一起加。
+    NSFileManager *fm = [NSFileManager defaultManager];
+    double bytes = 0;
+    NSArray<NSString *> *suffixes = @[@"", @"-wal", @"-shm"];
+    for (NSString *suf in suffixes) {
+        NSDictionary *d = [fm attributesOfItemAtPath:[_path stringByAppendingString:suf] error:NULL];
+        if (d[NSFileSize]) bytes += [d[NSFileSize] doubleValue];
+    }
+    NSInteger rows = _sampleCount;
+    NSString *size = bytes < 1024 * 1024
+        ? [NSString stringWithFormat:@"%.0f KB", bytes / 1024.0]
+        : [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+    if (rows <= 0) return [NSString stringWithFormat:@"库 %@ · 还没有样本", size];
+    NSString *rowText = rows >= 10000
+        ? [NSString stringWithFormat:@"%.1f 万行", rows / 10000.0]
+        : [NSString stringWithFormat:@"%ld 行", (long)rows];
+    return [NSString stringWithFormat:@"库 %@ · 样本 %@ · 保留 7 天", size, rowText];
+}
+
+- (BOOL)exportToPath:(NSString *)path json:(BOOL)json error:(NSError **)error {
+    if (![self open]) {
+        if (error) *error = [NSError errorWithDomain:@"MGHistory" code:1
+                                            userInfo:@{NSLocalizedDescriptionKey: @"历史库打不开"}];
+        return NO;
+    }
+
+    __block NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+    dispatch_sync(_queue, ^{
+        if (!self->_db) return;
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(self->_db, "SELECT ts, metric, value FROM samples ORDER BY ts",
+                               -1, &st, NULL) != SQLITE_OK) return;
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            [rows addObject:@{
+                @"ts": @(sqlite3_column_int64(st, 0)),
+                @"metric": [NSString stringWithUTF8String:(const char *)sqlite3_column_text(st, 1)] ?: @"",
+                @"value": @(sqlite3_column_double(st, 2)),
+            }];
+        }
+        sqlite3_finalize(st);
+    });
+
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+
+    if (json) {
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:rows.count];
+        for (NSDictionary *r in rows) {
+            [out addObject:@{
+                @"time": [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"ts"] doubleValue]]],
+                @"metric": r[@"metric"],
+                @"value": r[@"value"],
+            }];
+        }
+        NSData *data = [NSJSONSerialization dataWithJSONObject:out
+                                                       options:NSJSONWritingPrettyPrinted
+                                                         error:error];
+        return data ? [data writeToFile:path atomically:YES] : NO;
+    }
+
+    NSMutableString *csv = [NSMutableString stringWithString:@"时间,指标,数值\n"];
+    for (NSDictionary *r in rows) {
+        [csv appendFormat:@"%@,%@,%.4f\n",
+            [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"ts"] doubleValue]]],
+            r[@"metric"], [r[@"value"] doubleValue]];
+    }
+    return [csv writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:error];
+}
+
 #pragma mark - 每日电池记录
 
 - (void)recordDailyBatteryFromSnapshot:(MGSnapshot *)s {
@@ -402,14 +558,25 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
             sqlite3_finalize(st);
         }
     });
+    __block NSDictionary<NSString *, NSNumber *> *today = nil;
+    dispatch_sync(_queue, ^{ today = [self todaySummaryLocked]; });
     if (count == 0) return [NSString stringWithFormat:@"库=%@  暂无样本", self.databasePath];
 
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     df.dateFormat = @"MM-dd HH:mm";
     NSString *a = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:oldest]];
     NSString *b = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:newest]];
-    return [NSString stringWithFormat:@"库=%@  样本 %ld 行  %@ → %@",
-            self.databasePath, (long)count, a, b];
+    NSString *storage = [self storageSummaryText];
+    NSString *summary = @"今日小结=空";
+    if (today.count) {
+        summary = [NSString stringWithFormat:@"今日 最高温 %.1f°C · 最高功率 %.1fW · 平均 %.1fW · 电量 %.0f→%.0f%% · %ld 窗口",
+                   today[@"tempMax"].doubleValue, today[@"powerMax"].doubleValue,
+                   today[@"powerAvg"].doubleValue,
+                   today[@"batteryFirst"].doubleValue, today[@"batteryLast"].doubleValue,
+                   (long)today[@"sampleWindows"].integerValue];
+    }
+    return [NSString stringWithFormat:@"库=%@  样本 %ld 行  %@ → %@\n%@\n%@",
+            self.databasePath, (long)count, a, b, storage, summary];
 }
 
 - (void)clearAll {

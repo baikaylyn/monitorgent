@@ -43,6 +43,12 @@ NS_ASSUME_NONNULL_BEGIN
     MGHistoryRange _historyRange;
     NSRect _rangeRects[MGHistoryRangeCount];
 
+    // 「历史」页六张曲线卡各自的指标槽位（点卡片轮换，只在内存里记，不写配置）
+    MGMetric _slotMetric[6];
+    BOOL _slotReady;
+    NSRect _metricRects[6];
+    NSRect _clearRect;              // 页脚「清空历史」按钮
+
     // 连续动效
     CGFloat _scrollPhase;      // 趋势图滚动
     CGFloat _pillX, _pillV;    // 页签指示器弹簧
@@ -67,6 +73,10 @@ NS_ASSUME_NONNULL_BEGIN
                  alpha:(CGFloat)alpha;
 
 @end
+
+/// 「历史」页曲线卡的指标槽位：slot 内第 idx 个候选指标；越界返回 MGMetricCount。
+/// 实现在 MGPanelView+History.m（mouseDown 点击轮换要用）。
+MGMetric MGHistorySlotMetric(int slot, int idx);
 
 /// 五页布局：各自从 y 往下排，返回排完后的 y；draw=NO 只量高度不画。
 /// 声明放在分类接口里而不是类扩展，是为了让「实现写在 +Page.m」不触发

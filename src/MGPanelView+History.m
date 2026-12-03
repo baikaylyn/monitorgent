@@ -2,7 +2,7 @@
 //  MGPanelView+History.m
 //  MonitorGent
 //
-//  「历史」页：时间范围 chips、四条回看曲线、降频判断、最近告警。
+//  「历史」页：范围 chips、今日小结、降频判断、六张可切换的回看曲线、最近告警、库页脚。
 //  数据不由本页采集——宿主（MGAppDelegate）负责从 MGHistory 预取后回灌，
 //  这样面板只做展示，离屏渲染时也能用 fixture 数据出图。
 //
@@ -12,18 +12,45 @@
 
 @implementation MGPanelView (History)
 
-/// 曲线卡要画的四个指标（顺序即版面顺序）
-static MGMetric MGHistoryPageMetrics[4] = {
-    MGMetricPower, MGMetricCPUTemp, MGMetricMemoryUsed, MGMetricNetDown,
+/// 六个槽位各自能在哪几个指标之间轮换。
+/// 13 个指标全部覆盖：2+2+2+2+2+3 = 13，库里存的东西一条都不浪费。
+static const MGMetric kMGSlots[6][3] = {
+    {MGMetricPower,      MGMetricCPULoad,        MGMetricCount},
+    {MGMetricCPUTemp,    MGMetricBatteryTemp,    MGMetricCount},
+    {MGMetricMemoryUsed, MGMetricMemoryPressure, MGMetricCount},
+    {MGMetricNetDown,    MGMetricNetUp,          MGMetricCount},
+    {MGMetricDiskRead,   MGMetricDiskWrite,      MGMetricCount},
+    {MGMetricGPU,        MGMetricBattery,        MGMetricBatteryHealth},
 };
+
+/// 槽位里能轮换的指标个数
+static int MGSlotLength(int slot) {
+    int n = 0;
+    while (n < 3 && kMGSlots[slot][n] != MGMetricCount) n++;
+    return n;
+}
+
+MGMetric MGHistorySlotMetric(int slot, int idx) {
+    if (slot < 0 || slot > 5 || idx < 0 || idx > 2) return MGMetricCount;
+    return kMGSlots[slot][idx];
+}
 
 static NSColor *MGHistoryMetricColor(MGMetric m) {
     switch (m) {
-        case MGMetricPower:     return MGAccentPower();
-        case MGMetricCPUTemp:   return MGAccentWarm();
-        case MGMetricMemoryUsed:return MGAccentMem();
-        case MGMetricNetDown:   return MGAccentViolet();
-        default:                return MGAccentPower();
+        case MGMetricPower:
+        case MGMetricCPULoad:        return MGAccentPower();
+        case MGMetricCPUTemp:
+        case MGMetricBatteryTemp:    return MGAccentWarm();
+        case MGMetricMemoryUsed:
+        case MGMetricMemoryPressure: return MGAccentMem();
+        case MGMetricNetDown:
+        case MGMetricNetUp:          return MGAccentViolet();
+        case MGMetricDiskRead:
+        case MGMetricDiskWrite:      return MGAccentBatt();
+        case MGMetricGPU:
+        case MGMetricBattery:
+        case MGMetricBatteryHealth:  return MGAccentSystem();
+        default:                     return MGAccentPower();
     }
 }
 
@@ -42,6 +69,12 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                          s:(MGSnapshot *)s draw:(BOOL)draw {
     NSColor *secondary = MGSecondary();
     NSColor *tertiary  = MGTertiary();
+
+    // 六个槽位首次进场各自取链上的默认指标（之后由点击轮换）
+    if (!_slotReady) {
+        _slotReady = YES;
+        for (int i = 0; i < 6; i++) _slotMetric[i] = kMGSlots[i][0];
+    }
 
     // ---------- 范围 chips ----------
     {
@@ -81,6 +114,64 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         y += chipH + kMGGap;
     }
 
+    // ---------- 今日小结 ----------
+    {
+        const CGFloat headH = 15, statH = 30;
+        CGFloat cardH = kMGCardPad + headH + statH + kMGCardPad;
+        CGFloat cardTop = y;
+
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        CGFloat cy = cardTop + kMGCardPad;
+
+        NSDictionary<NSString *, NSNumber *> *sum = self.historyTodaySummary ?: @{};
+        double tempMax = sum[@"tempMax"] ? sum[@"tempMax"].doubleValue : NAN;
+        double powerMax = sum[@"powerMax"] ? sum[@"powerMax"].doubleValue : NAN;
+        double powerAvg = sum[@"powerAvg"] ? sum[@"powerAvg"].doubleValue : NAN;
+        double battFirst = sum[@"batteryFirst"] ? sum[@"batteryFirst"].doubleValue : NAN;
+        double battLast = sum[@"batteryLast"] ? sum[@"batteryLast"].doubleValue : NAN;
+        NSInteger windows = sum[@"sampleWindows"] ? sum[@"sampleWindows"].integerValue : 0;
+
+        if (draw) {
+            MGDrawText(@"今日小结", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
+                       NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            MGDrawText(windows > 0 ? [NSString stringWithFormat:@"自 00:00 · %ld 个样本",
+                                      (long)windows] : @"自 00:00 · 还没有样本",
+                       NSMakeRect(x0 + cw - kMGCardPad - 160, cy, 160, 14), 9, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentRight, NO);
+        }
+        cy += headH;
+
+        if (draw) {
+            CGFloat colW = innerW / 4.0;
+            NSString *peakTemp  = MGHas(tempMax)  ? [NSString stringWithFormat:@"%.1f °C", tempMax]  : @"—";
+            NSString *peakPower = MGHas(powerMax) ? [NSString stringWithFormat:@"%.1f W", powerMax] : @"—";
+            NSString *avgPower  = MGHas(powerAvg) ? [NSString stringWithFormat:@"%.1f W", powerAvg] : @"—";
+            NSString *battDelta = @"—";
+            if (MGHas(battFirst) && MGHas(battLast)) {
+                double d = battLast - battFirst;
+                battDelta = (fabs(d) < 0.5) ? @"±0%"
+                          : [NSString stringWithFormat:@"%@%.0f%%", d > 0 ? @"+" : @"", d];
+            }
+
+            NSArray *stats = @[
+                @[@"最高温",   peakTemp,  MGHas(tempMax) ? MGAccentWarm() : tertiary],
+                @[@"最高功率", peakPower, secondary],
+                @[@"平均功率", avgPower,  secondary],
+                @[@"电量变化", battDelta, secondary],
+            ];
+            for (int i = 0; i < (int)stats.count; i++) {
+                NSArray *item = stats[i];
+                CGFloat sx = x0 + kMGCardPad + colW * i;
+                MGDrawText(item[1], NSMakeRect(sx, cy, colW - 6, 18), 14, item[2],
+                           NSFontWeightSemibold, NSTextAlignmentLeft, YES);
+                MGDrawText(item[0], NSMakeRect(sx, cy + 17, colW - 6, 12), 9, tertiary,
+                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
+        }
+
+        y = cardTop + cardH + kMGGap;
+    }
+
     // ---------- 降频判断 ----------
     {
         NSString *key = @"hist.throttle";
@@ -102,7 +193,6 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
             NSString *status = throttled ? @"正在降频" : @"正常";
             NSColor *statusColor = throttled ? MGAccentDanger()
                                              : (th ? MGAccentBatt() : tertiary);
-            // 右上角状态胶囊
             CGFloat sw = MGTextWidth(status, 9.5, NSFontWeightSemibold, NO) + 16;
             NSRect pill = NSMakeRect(x0 + cw - kMGCardPad - sw, cy - 2, sw, 17);
             [[statusColor colorWithAlphaComponent:0.16] setFill];
@@ -165,30 +255,39 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         y = cardTop + cardH + kMGGap;
     }
 
-    // ---------- 四张回看曲线（2×2） ----------
+    // ---------- 六张回看曲线（2×3，点卡片轮换指标） ----------
     {
         const CGFloat cardW = (cw - kMGGap) / 2.0;
-        const CGFloat headH = 15, valueH = 14, chartH = 34;
+        const CGFloat headH = 15, valueH = 14, chartH = 28;
         CGFloat cardH = kMGCardPad + headH + valueH + 4 + chartH + kMGCardPad;
 
-        for (int i = 0; i < 4; i++) {
-            MGMetric m = MGHistoryPageMetrics[i];
+        for (int i = 0; i < 6; i++) {
+            MGMetric m = _slotMetric[i];
             int col = i % 2, row = i / 2;
             CGFloat cardX = x0 + (cardW + kMGGap) * col;
             CGFloat cardTop = y + (cardH + kMGGap) * row;
             CGFloat cardInnerW = cardW - kMGCardPad * 2;
 
-            NSString *key = [NSString stringWithFormat:@"hist.chart.%d", (int)m];
-            if (draw) MGDrawCard(NSMakeRect(cardX, cardTop, cardW, cardH));
-            [self registerCard:key rect:NSMakeRect(cardX, cardTop, cardW, cardH)
-                          tint:MGHistoryMetricColor(m)];
+            NSString *key = [NSString stringWithFormat:@"hist.chart.%d", i];
+            NSRect rect = NSMakeRect(cardX, cardTop, cardW, cardH);
+            _metricRects[i] = rect;
+
+            if (draw) MGDrawCard(rect);
+            [self registerCard:key rect:rect tint:MGHistoryMetricColor(m)];
 
             if (!draw) continue;
 
             CGFloat cy = cardTop + kMGCardPad;
             NSColor *tint = MGHistoryMetricColor(m);
+            BOOL hovered = [self isCardHovered:key];
+            BOOL rotatable = MGSlotLength(i) > 1;
+            (void)rotatable;
 
-            // 区间极值放标题行右侧：数值行留给当前读数，两块宽度互不打架
+            // 标题行：左标题，右侧平时给区间极值；鼠标停上来换成「⇄ 切换」提示
+            CGFloat titleW = MGTextWidth(MGMetricTitle(m), 9.5, NSFontWeightMedium, NO) + 4;
+            MGDrawText(MGMetricTitle(m), NSMakeRect(cardX + kMGCardPad, cy, titleW, 13), 9.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+
             NSArray<NSNumber *> *series = self.historySeries[@(m)];
             double lo = NAN, hi = NAN;
             for (NSNumber *num in series) {
@@ -197,10 +296,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 if (isnan(lo) || v < lo) lo = v;
                 if (isnan(hi) || v > hi) hi = v;
             }
-            CGFloat titleW = MGTextWidth(MGMetricTitle(m), 9.5, NSFontWeightMedium, NO) + 4;
-            MGDrawText(MGMetricTitle(m), NSMakeRect(cardX + kMGCardPad, cy, titleW, 13), 9.5,
-                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            if (MGHas(lo)) {
+            if (hovered && rotatable) {
+                MGDrawText(@"⇄ 切换", NSMakeRect(cardX + kMGCardPad + titleW, cy + 1,
+                                                cardInnerW - titleW, 12), 8.5,
+                           tint, NSFontWeightMedium, NSTextAlignmentRight, NO);
+            } else if (MGHas(lo)) {
                 NSString *range = [NSString stringWithFormat:@"%@ ~ %@",
                                    MGMetricFormat(m, lo), MGMetricFormat(m, hi)];
                 MGDrawText(range, NSMakeRect(cardX + kMGCardPad + titleW, cy + 1,
@@ -220,7 +320,7 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                                tint, MGMetricFixedMax(m));
         }
 
-        y += cardH * 2 + kMGGap;
+        y += cardH * 3 + kMGGap * 2;
     }
 
     // ---------- 最近告警 ----------
@@ -277,6 +377,26 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         }
 
         y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 库页脚：体积/行数 + 清空 ----------
+    {
+        const CGFloat rowH = 18;
+        _clearRect = NSMakeRect(x0 + cw - kMGCardPad - 62, y - 2, 62, rowH);
+
+        if (draw) {
+            NSString *storage = self.historyStorageText;
+            MGDrawText(storage.length ? storage : @"历史库未打开",
+                       NSMakeRect(x0 + kMGCardPad, y, innerW - 70, 14), 8.5, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
+
+            NSRect pill = _clearRect;
+            [[[NSColor labelColor] colorWithAlphaComponent:0.06] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:7 yRadius:7] fill];
+            MGDrawText(@"清空历史", NSMakeRect(pill.origin.x, pill.origin.y + 2, pill.size.width, 13),
+                       8.5, secondary, NSFontWeightMedium, NSTextAlignmentCenter, NO);
+        }
+        y += rowH;
     }
 
     return y;

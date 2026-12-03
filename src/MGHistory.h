@@ -70,6 +70,19 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r);
 /// 一行文字摘要（命令行排查用）：样本数、最早/最新时间
 - (NSString *)debugSummary;
 
+/// 「库 3.4 MB · 样本 1.2 万行」——面板历史页页脚用
+- (NSString *)storageSummaryText;
+
+/// 今日小结（自 00:00 起）：tempMax / powerMax / powerAvg / powerMin /
+/// batteryFirst / batteryLast / sampleWindows，取不到为 NAN
+- (NSDictionary<NSString *, NSNumber *> *)cachedTodaySummary;
+
+/// 导出原始样本（长表：时间, 指标, 数值），Excel / Numbers 可直接透视
+- (BOOL)exportToPath:(NSString *)path json:(BOOL)json error:(NSError **)error;
+
+/// 每天一次裁剪：长时间不重启也不会突破 7 天
+- (void)pruneIfNeeded;
+
 /// 命令行自检：临时库 → 写入 → 查询 → 校验
 + (BOOL)runSelfTest;
 

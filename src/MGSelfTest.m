@@ -409,6 +409,8 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
             panel.historySeries = MGFixtureHistorySeries(MGHistoryRange24H);
             panel.throttleState = MGFixtureThrottle();
             panel.alertEvents = MGFixtureAlerts();
+            panel.historyTodaySummary = MGFixtureTodaySummary();
+            panel.historyStorageText = MGFixtureStorageText();
         }
         const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
         if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);
@@ -498,6 +500,20 @@ int MGMainHistoryDump(void) {
     @autoreleasepool {
         MGHistory *h = [MGHistory shared];
         printf("%s\n", h.debugSummary.UTF8String);
+        return 0;
+    }
+}
+
+int MGMainHistoryExport(const char *path, BOOL json) {
+    @autoreleasepool {
+        NSError *err = nil;
+        BOOL ok = [[MGHistory shared] exportToPath:[NSString stringWithUTF8String:path]
+                                              json:json error:&err];
+        if (!ok) {
+            printf("导出失败：%s\n", err.localizedDescription.UTF8String ?: "未知原因");
+            return 1;
+        }
+        printf("已导出：%s\n", path);
         return 0;
     }
 }

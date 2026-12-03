@@ -35,6 +35,37 @@ MGMetric MGHistorySlotMetric(int slot, int idx) {
     return kMGSlots[slot][idx];
 }
 
+/// 序列均值（跳过 NaN），顺带返回有效点数
+static double MGSeriesMean(NSArray<NSNumber *> *arr, NSUInteger *valid) {
+    double sum = 0;
+    NSUInteger n = 0;
+    for (NSNumber *num in arr) {
+        double v = num.doubleValue;
+        if (isnan(v)) continue;
+        sum += v;
+        n++;
+    }
+    if (valid) *valid = n;
+    return n ? sum / (double)n : NAN;
+}
+
+/// 这个指标「变高」是好事还是坏事——只用来给对比数字定色，不参与任何判定
+static NSInteger MGHistoryMetricLowerIsBetter(MGMetric m) {
+    switch (m) {
+        case MGMetricPower:
+        case MGMetricCPULoad:
+        case MGMetricCPUTemp:
+        case MGMetricBatteryTemp:
+        case MGMetricMemoryUsed:
+        case MGMetricMemoryPressure:
+            return 1;    // 越低越省
+        case MGMetricBatteryHealth:
+            return -1;   // 越高越好
+        default:
+            return 0;    // 中性：网速、磁盘读写、GPU 占用、电量
+    }
+}
+
 static NSColor *MGHistoryMetricColor(MGMetric m) {
     switch (m) {
         case MGMetricPower:
@@ -350,13 +381,42 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
 
             double current = MGMetricValue(m, s);
             NSString *currentText = MGHas(current) ? MGMetricFormat(m, current) : @"—";
-            MGDrawText(currentText, NSMakeRect(cardX + kMGCardPad, cy, cardInnerW, 13), 12,
-                       MGHas(current) ? [NSColor labelColor] : tertiary,
-                       NSFontWeightSemibold, NSTextAlignmentLeft, YES);
-            cy += valueH + 4;
 
             NSArray<NSNumber *> *prev = self.historyCompareEnabled
                 ? self.historyPreviousSeries[@(m)] : nil;
+
+            // 开着对比时，值这一行右侧补一句「均值与上周比」（曲线看形状，这行看结论）
+            NSUInteger curN = 0, prevN = 0;
+            double curAvg = MGSeriesMean(series, &curN);
+            double prevAvg = MGSeriesMean(prev, &prevN);
+            NSString *deltaText = nil;
+            NSColor *deltaColor = tertiary;
+            if (MGHas(curAvg) && MGHas(prevAvg) && prevN >= 24 && curN >= 24) {
+                double pct = prevAvg != 0 ? (curAvg - prevAvg) / fabs(prevAvg) * 100.0 : 0.0;
+                if (prevAvg == 0 || fabs(pct) < 1.0) {
+                    deltaText = @"较上周 持平";
+                } else {
+                    deltaText = [NSString stringWithFormat:@"较上周 %@%.1f%%",
+                                 pct > 0 ? @"+" : @"−", fabs(pct)];
+                    NSInteger lower = MGHistoryMetricLowerIsBetter(m);
+                    if (lower != 0) {
+                        BOOL worse = (lower > 0) ? (pct > 0) : (pct < 0);
+                        deltaColor = worse ? MGAccentDanger() : MGAccentBatt();
+                    }
+                }
+            }
+            CGFloat deltaW = deltaText ? MGTextWidth(deltaText, 8.5, NSFontWeightMedium, NO) + 2 : 0;
+            MGDrawText(currentText,
+                       NSMakeRect(cardX + kMGCardPad, cy,
+                                  cardInnerW - (deltaW > 0 ? deltaW + 6 : 0), 13), 12,
+                       MGHas(current) ? [NSColor labelColor] : tertiary,
+                       NSFontWeightSemibold, NSTextAlignmentLeft, YES);
+            if (deltaText) {
+                MGDrawText(deltaText,
+                           NSMakeRect(cardX + kMGCardPad + cardInnerW - deltaW, cy + 2, deltaW, 12),
+                           8.5, deltaColor, NSFontWeightMedium, NSTextAlignmentRight, YES);
+            }
+            cy += valueH + 4;
             MGDrawHistoryCurve(series ?: @[], prev,
                                NSMakeRect(cardX + kMGCardPad, cy, cardInnerW, chartH),
                                tint, MGMetricFixedMax(m));

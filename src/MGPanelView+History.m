@@ -69,6 +69,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         ? [hm stringFromDate:d] : [md stringFromDate:d];
 }
 
+/// 只在 7 天档有意义；切到别的档位时开关自动失效（但保留用户的选择，切回来还在）
+- (BOOL)historyCompareEnabled {
+    return _compareOn && _historyRange == MGHistoryRange7D;
+}
+
 - (CGFloat)layoutHistoryAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                          s:(MGSnapshot *)s draw:(BOOL)draw {
     NSColor *secondary = MGSecondary();
@@ -116,6 +121,36 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
             }
         }
         y += chipH + kMGGap;
+    }
+
+    // ---------- 对比上周（只有 7 天档才有） ----------
+    if (_historyRange == MGHistoryRange7D) {
+        const CGFloat rowH = 22;
+        const CGFloat pillW = 40, pillH = 18;
+
+        if (draw) {
+            MGDrawText(@"对比上周（同指标虚线）", NSMakeRect(x0 + kMGCardPad, y + 4, innerW - pillW - 12, 14),
+                       9, tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+        }
+
+        NSRect pill = NSMakeRect(x0 + cw - kMGCardPad - pillW, y + 2, pillW, pillH);
+        _compareRect = NSInsetRect(pill, -4, -2);   // 点击热区比视觉稍大
+        if (draw) {
+            NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:pill
+                                                              xRadius:pillH / 2.0
+                                                              yRadius:pillH / 2.0];
+            [_compareOn ? MGAccentSystemTint() : MGTrackFill() setFill];
+            [p fill];
+            CGFloat knobD = pillH - 4;
+            CGFloat knobX = _compareOn ? NSMaxX(pill) - knobD - 2 : NSMinX(pill) + 2;
+            NSRect knob = NSMakeRect(knobX, y + 4, knobD, knobD);
+            [( _compareOn ? [NSColor whiteColor]
+                          : [NSColor colorWithWhite:0.62 alpha:1.0]) setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+        }
+        y += rowH + kMGGap;
+    } else {
+        _compareRect = NSZeroRect;
     }
 
     // ---------- 今日小结 ----------
@@ -320,7 +355,10 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                        NSFontWeightSemibold, NSTextAlignmentLeft, YES);
             cy += valueH + 4;
 
-            MGDrawHistoryCurve(series ?: @[], NSMakeRect(cardX + kMGCardPad, cy, cardInnerW, chartH),
+            NSArray<NSNumber *> *prev = self.historyCompareEnabled
+                ? self.historyPreviousSeries[@(m)] : nil;
+            MGDrawHistoryCurve(series ?: @[], prev,
+                               NSMakeRect(cardX + kMGCardPad, cy, cardInnerW, chartH),
                                tint, MGMetricFixedMax(m));
         }
 
@@ -534,7 +572,7 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 int valid = 0;
                 for (NSNumber *n in series) if (!isnan(n.doubleValue)) valid++;
                 if (valid >= 3) {
-                    MGDrawHistoryCurve(series, NSMakeRect(rightX + kMGCardPad, cy, inner, 26),
+                    MGDrawHistoryCurve(series, nil, NSMakeRect(rightX + kMGCardPad, cy, inner, 26),
                                        MGAccentBatt(), 0);
                 } else {
                     MGDrawText(valid ? @"已记 1 天 · 满 3 天出趋势" : @"每天记一次 · 满 3 天出趋势",
@@ -568,6 +606,14 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
     }
 
     return y;
+}
+
+@end
+
+@implementation MGPanelView (HistoryFixture)
+
+- (void)setCompareEnabledForFixture:(BOOL)on {
+    _compareOn = on;
 }
 
 @end

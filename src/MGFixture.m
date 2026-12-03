@@ -416,6 +416,37 @@ NSString *MGFixtureStorageText(void) {
     return @"库 1.2 MB · 样本 1.0 万行 · 保留 7 天";
 }
 
+NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixturePreviousSeries(void) {
+    const NSUInteger n = (NSUInteger)MGHistoryRangePoints(MGHistoryRange7D);
+
+    NSMutableDictionary<NSNumber *, NSMutableArray<NSNumber *> *> *all = [NSMutableDictionary dictionary];
+    for (int m = 0; m < MGMetricCount; m++) all[@(m)] = [NSMutableArray arrayWithCapacity:n];
+
+    // 上周：整体低一点、起伏更平，方便看出「本周 vs 上周」的方向差别
+    for (NSUInteger i = 0; i < n; i++) {
+        double t = (double)i;
+        // 低频起伏：虚线是「上周的整体走势」，不该画成高频噪声
+        double base = 1.0 + 0.55 * sin(t * 0.022 + 1.1) + 0.26 * sin(t * 0.061 + 0.4);
+        [all[@(MGMetricPower)]          addObject:@(MAX(0.4, 36.0 * base))];
+        [all[@(MGMetricCPULoad)]        addObject:@(MAX(2.0, MIN(96.0, 22.0 * base)))];
+        [all[@(MGMetricCPUTemp)]        addObject:@(54.0 + 4.0 * base)];
+        [all[@(MGMetricBatteryTemp)]    addObject:@(32.0 + 2.0 * base)];
+        [all[@(MGMetricMemoryUsed)]     addObject:@(49.0 + 3.0 * base)];
+        [all[@(MGMetricMemoryPressure)] addObject:@(MAX(1.0, 1.3 * base))];
+        [all[@(MGMetricNetDown)]        addObject:@(1.6e6 * base)];
+        [all[@(MGMetricNetUp)]          addObject:@(4.4e4 * base)];
+        [all[@(MGMetricDiskRead)]       addObject:@(7.0e5 * base)];
+        [all[@(MGMetricDiskWrite)]      addObject:@(2.4e5 * base)];
+        [all[@(MGMetricBattery)]        addObject:@(MAX(18.0, 72.0 - t * 0.05))];
+        [all[@(MGMetricBatteryHealth)]  addObject:@(98.0 + 0.3 * sin(t * 0.05))];
+        [all[@(MGMetricGPU)]            addObject:@(MAX(1.0, 13.0 * base))];
+    }
+
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *out = [NSMutableDictionary dictionary];
+    for (int m = 0; m < MGMetricCount; m++) out[@(m)] = [all[@(m)] copy];
+    return out;
+}
+
 MGThrottleState *MGFixtureThrottle(void) {
     MGThrottleState *t = [[MGThrottleState alloc] init];
     t.throttled = YES;

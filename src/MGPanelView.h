@@ -62,6 +62,15 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 「历史」页：近 30 天每日降频秒数（key = "yyyy-MM-dd"），给 7 天热力卡标红
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyThrottleDays;
 
+/// 「历史」页：是否打开「对比上周」（只在 7 天档显示开关）
+@property (nonatomic, readonly) BOOL historyCompareEnabled;
+
+/// 「历史」页：上周同期曲线（key = MGMetric），对比关闭时可为空
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSNumber *> *> *historyPreviousSeries;
+
+/// 用户切了「对比上周」；宿主据此重新预取上周曲线并回灌 historyPreviousSeries
+@property (nonatomic, copy, nullable) void (^onHistoryCompareChanged)(BOOL on);
+
 /// 「历史」页：近 30 天每日告警条数（key = "yyyy-MM-dd"）
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyAlertDays;
 

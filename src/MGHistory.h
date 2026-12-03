@@ -56,6 +56,13 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r);
 /// 异步刷新某一档全部指标，完成后回调（主线程）
 - (void)prefetchRange:(MGHistoryRange)r completion:(nullable void (^)(void))completion;
 
+/// 上周同期缓存是否为空（面板切换对比开关时用来决定要不要立刻重查）
+@property (nonatomic, readonly) BOOL previousSeriesCacheEmpty;
+
+/// 上周同期曲线（只对 7 天档有意义：now-14d → now-7d，点数与本周一致）。
+/// 没预取过或不是 7 天档返回空数组。
+- (NSArray<NSNumber *> *)cachedPreviousSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r;
+
 /// 由缓存曲线算出的 min / avg / max（字典键：min、avg、max、count）
 - (NSDictionary<NSString *, NSNumber *> *)summaryForMetric:(MGMetric)m range:(MGHistoryRange)r;
 

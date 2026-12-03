@@ -485,8 +485,8 @@ void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
     MGDrawSparklineScaled(values, rect, color, 0);
 }
 
-void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
-                        double fixedMax) {
+void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSArray<NSNumber *> *previous,
+                        NSRect rect, NSColor *color, double fixedMax) {
     if (rect.size.width < 20 || rect.size.height < 10) return;
 
     // 网格：1/4、1/2、3/4 三条淡线，给读数一个参照
@@ -521,13 +521,16 @@ void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSRect rect, NSColor *color
         maxV = fixedMax;
     } else {
         NSInteger valid = 0;
-        for (NSNumber *num in values) {
-            double v = num.doubleValue;
-            if (isnan(v)) continue;
-            valid++;
-            if (valid == 1) { minV = maxV = v; continue; }
-            if (v < minV) minV = v;
-            if (v > maxV) maxV = v;
+        // 对比模式下两条线必须共用一套坐标，否则「上周高」会被看成「本周低」
+        for (NSArray<NSNumber *> *arr in @[values, previous ?: @[]]) {
+            for (NSNumber *num in arr) {
+                double v = num.doubleValue;
+                if (isnan(v)) continue;
+                valid++;
+                if (valid == 1) { minV = maxV = v; continue; }
+                if (v < minV) minV = v;
+                if (v > maxV) maxV = v;
+            }
         }
         // 走到这里 valid 至少是 2（上面已统一挡掉更少的情况）
         if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
@@ -543,6 +546,30 @@ void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSRect rect, NSColor *color
 
     [NSGraphicsContext saveGraphicsState];
     [[NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0, -1)] addClip];
+
+    // 对比线先画：细虚线、同色但更淡，压在本周曲线下面，不抢主读数
+    if (previous.count >= 2) {
+        NSUInteger m = previous.count;
+        CGFloat stepG = rect.size.width / (CGFloat)(m - 1);
+        NSBezierPath *ghost = [NSBezierPath bezierPath];
+        CGFloat dash[2] = {4.0, 3.0};
+        [ghost setLineDash:dash count:2 phase:0];
+        BOOL pen = NO;
+        for (NSUInteger k = 0; k < m; k++) {
+            double v = previous[k].doubleValue;
+            if (isnan(v)) { pen = NO; continue; }
+            if (v < minV) v = minV;
+            if (v > maxV) v = maxV;
+            CGFloat yy = NSMaxY(rect) - (CGFloat)((v - minV) / span) * rect.size.height;
+            NSPoint p = NSMakePoint(NSMinX(rect) + stepG * (CGFloat)k, yy);
+            if (!pen) { [ghost moveToPoint:p]; pen = YES; }
+            else { [ghost lineToPoint:p]; }
+        }
+        // 用中性灰而不是同色：上周不该和本周抢「这是哪个指标」的颜色语义
+        [[MGSecondary() colorWithAlphaComponent:0.55] setStroke];
+        ghost.lineWidth = 1.0;
+        [ghost stroke];
+    }
 
     // 逐段画：遇到 NAN 就收笔，下一段另起，缺数据留空洞而不是拉一条直线过去
     NSUInteger i = 0;

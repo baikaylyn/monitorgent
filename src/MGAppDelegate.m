@@ -291,6 +291,18 @@ static const CGFloat kMGStatusIconSize = 16;
         [self prefetchHistoryIfNeeded];
     };
 
+    // 「历史」页「对比上周」：打开就把上周曲线补上，没预取过则立刻重查
+    _panelView.onHistoryCompareChanged = ^(BOOL on) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        if (on && self->_history.previousSeriesCacheEmpty) {
+            self->_historyFetchedAt = 0;
+            [self prefetchHistoryIfNeeded];
+            return;
+        }
+        [self applyHistorySeriesForRange:self->_panelView.historyRange];
+    };
+
     // 「历史」页页脚：清空库。先问一句，避免误点把 7 天数据一次性扔了。
     _panelView.onClearHistory = ^{
         __strong typeof(weakSelf) self = weakSelf;
@@ -513,6 +525,17 @@ static const CGFloat kMGStatusIconSize = 16;
         if (values.count) series[@(i)] = values;
     }
     _panelView.historySeries = series;
+
+    // 7 天档 + 对比开关：把上周同期一起回灌（只在面板真要画时才拷）
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *prev = nil;
+    if (range == MGHistoryRange7D && _panelView.historyCompareEnabled) {
+        prev = [NSMutableDictionary dictionary];
+        for (int i = 0; i < MGMetricCount; i++) {
+            NSArray<NSNumber *> *values = [_history cachedPreviousSeriesForMetric:(MGMetric)i range:range];
+            if (values.count) prev[@(i)] = values;
+        }
+    }
+    _panelView.historyPreviousSeries = prev ?: @{};
     _panelView.historyTodaySummary = [_history cachedTodaySummary] ?: @{};
     _panelView.historyStorageText = [_history storageSummaryText];
 }

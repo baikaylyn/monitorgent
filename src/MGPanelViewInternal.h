@@ -48,6 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
     BOOL _slotReady;
     NSRect _metricRects[6];
     NSRect _clearRect;              // 页脚「清空历史」按钮
+    NSRect _compareRect;            // 「对比上周」开关（仅 7 天档）
+    BOOL _compareOn;
 
     // 连续动效
     CGFloat _scrollPhase;      // 趋势图滚动
@@ -77,6 +79,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// 「历史」页曲线卡的指标槽位：slot 内第 idx 个候选指标；越界返回 MGMetricCount。
 /// 实现在 MGPanelView+History.m（mouseDown 点击轮换要用）。
 MGMetric MGHistorySlotMetric(int slot, int idx);
+
+/// 只给离屏渲染用：把「对比上周」开关摆到指定状态（线上靠点击切）
+@interface MGPanelView (HistoryFixture)
+- (void)setCompareEnabledForFixture:(BOOL)on;
+@end
 
 /// 五页布局：各自从 y 往下排，返回排完后的 y；draw=NO 只量高度不画。
 /// 声明放在分类接口里而不是类扩展，是为了让「实现写在 +Page.m」不触发

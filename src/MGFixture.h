@@ -32,6 +32,9 @@ void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
 /// 其中整机功率故意留一段 NAN 空洞，用来核对「缺数据断线」的绘制。
 NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixtureHistorySeries(MGHistoryRange range);
 
+/// 「历史」页 fixture：上周同期曲线（同为 13 条，与 MGFixtureHistorySeries 共用视觉节奏）
+NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixturePreviousSeries(void);
+
 /// 「历史」页 fixture：一个正在降频的状态（文案与数值固定）
 MGThrottleState *MGFixtureThrottle(void);
 

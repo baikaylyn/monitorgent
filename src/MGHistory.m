@@ -61,6 +61,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     NSTimeInterval _lastPrune;          // 上次裁剪的墙钟，满 24 小时再裁一次
     NSDictionary<NSString *, NSNumber *> *_todaySummary;   // 缓存，随每次 prefetch 更新
     NSString *_dailyWrittenDay;   // 当天已写过 daily 的日期串（"2026-12-03"），跨天自动失效
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *_prevCache;   // 上周同期（仅 7 天档）
     NSDictionary<NSString *, id> *_dailyBoard;   // 长期档案缓存：7 天温度 / 30 天健康度
 }
 
@@ -82,6 +83,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     self = [super init];
     if (self) {
         _path = [path copy];
+        _prevCache = [NSMutableDictionary dictionary];
         _queue = dispatch_queue_create("com.wilkins.monitorgent.history", DISPATCH_QUEUE_SERIAL);
         _cache = [NSMutableDictionary dictionary];
         for (int r = 0; r < MGHistoryRangeCount; r++) {
@@ -299,9 +301,22 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
                                           from:from to:to bucket:bucket points:points];
             out[@(i)] = series;
         }
+        // 7 天档顺手把「上周同期」也查出来：同一张 336 点曲线，向前平移 7 天。
+        // 放在同一个后台块里，比另开一次查询省一半 SQL。
+        NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *prev = nil;
+        if (range == MGHistoryRange7D) {
+            time_t pTo = to - (time_t)(7 * 86400.0);
+            time_t pFrom = pTo - (time_t)MGHistoryRangeDuration(range);
+            prev = [NSMutableDictionary dictionary];
+            for (int i = 0; i < MGMetricCount; i++) {
+                prev[@(i)] = [self queryLocked:MGMetricKey((MGMetric)i)
+                                          from:pFrom to:pTo bucket:bucket points:points];
+            }
+        }
         NSDictionary<NSString *, NSNumber *> *today = [self todaySummaryLocked];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_cache[@(range)] = [out mutableCopy];
+            if (prev) self->_prevCache = prev;
             self->_todaySummary = today;
             if (completion) completion();
         });
@@ -341,6 +356,15 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
         [series addObject:v ?: @(NAN)];
     }
     return series;
+}
+
+- (BOOL)previousSeriesCacheEmpty {
+    return _prevCache.count == 0;
+}
+
+- (NSArray<NSNumber *> *)cachedPreviousSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r {
+    if (r != MGHistoryRange7D) return @[];
+    return _prevCache[@(m)] ?: @[];
 }
 
 - (NSArray<NSNumber *> *)cachedSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r {

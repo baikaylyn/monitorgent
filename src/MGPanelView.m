@@ -655,6 +655,14 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             }
         }
 
+        // 「对比上周」开关（只有 7 天档有这一行）
+        if (!NSIsEmptyRect(_compareRect) && NSPointInRect(p, _compareRect)) {
+            _compareOn = !_compareOn;
+            [self setNeedsDisplay:YES];
+            if (self.onHistoryCompareChanged) self.onHistoryCompareChanged(_compareOn);
+            return;
+        }
+
         // 点曲线卡：在同类指标之间轮换（功率↔CPU 占用、下行↔上行……）
         for (int i = 0; i < 6; i++) {
             if (!NSPointInRect(p, _metricRects[i])) continue;

@@ -5,6 +5,7 @@
 
 #import "MGSelfTest.h"
 #import "MGFixture.h"
+#import "MGPanelViewInternal.h"
 #import "MGSampler.h"
 #import "MGPanelView.h"
 #import "MGStatusIcon.h"
@@ -405,8 +406,9 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
 
         // 「历史」页的数据由宿主回灌，离屏渲染时用 fixture 顶上
         if (page == MGPageHistory) {
-            panel.historyRange = MGHistoryRange24H;
-            panel.historySeries = MGFixtureHistorySeries(MGHistoryRange24H);
+            // 金标固定用 7 天档 + 打开对比：这样第 5 页同时能看到三档 chip、对比开关和虚线
+            panel.historyRange = MGHistoryRange7D;
+            panel.historySeries = MGFixtureHistorySeries(MGHistoryRange7D);
             panel.throttleState = MGFixtureThrottle();
             panel.alertEvents = MGFixtureAlerts();
             panel.historyTodaySummary = MGFixtureTodaySummary();
@@ -414,6 +416,8 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
             panel.historyDailyBoard = MGFixtureDailyBoard();
             panel.historyThrottleDays = MGFixtureThrottleDays();
             panel.historyAlertDays = MGFixtureAlertDays();
+            panel.historyPreviousSeries = MGFixturePreviousSeries();
+            [panel setCompareEnabledForFixture:YES];
         }
         const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
         if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);

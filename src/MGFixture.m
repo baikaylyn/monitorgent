@@ -358,6 +358,24 @@ NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void) {
     };
 }
 
+NSDictionary<NSString *, NSNumber *> *MGFixtureThrottleDays(void) {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+
+    // 与 MGFixtureDailyBoard 的高温日对应：第 4 天 88°C、第 6 天 93°C 各有降频
+    NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
+    NSArray<NSNumber *> *secs = @[@0, @0, @0, @360, @0, @1260, @0];
+    for (int i = 0; i < 7; i++) {
+        double v = secs[i].doubleValue;
+        if (v <= 0) continue;
+        NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:(i - 6) toDate:today options:0];
+        out[[df stringFromDate:d ?: today]] = @(v);
+    }
+    return out;
+}
+
 NSDictionary<NSString *, id> *MGFixtureDailyBoard(void) {
     NSMutableArray<NSNumber *> *temps = [NSMutableArray arrayWithCapacity:7];
     double t[] = {68, 72, 81, 88, 76, 93, 84};

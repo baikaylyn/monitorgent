@@ -38,6 +38,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// 立即把今日累计写盘（退出前调，避免丢掉最后一段）
 - (void)flush;
 
+/// 近 30 天每日降频秒数（key = "yyyy-MM-dd"）。用于「近 7 天」热力卡标出哪天在压。
+/// 返回的是拷贝，随便存。
+- (NSDictionary<NSString *, NSNumber *> *)dailySecondsMap;
+
 /// 命令行自检：热 → 冷 的判定与解除
 + (BOOL)runSelfTest;
 

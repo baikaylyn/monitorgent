@@ -28,6 +28,7 @@
     NSTimeInterval _runStart;
     NSTimeInterval _lastPersist;
     CFTimeInterval _lastTick;
+    NSMutableDictionary<NSString *, NSNumber *> *_dailySeconds;   // day → 降频秒数（保留 30 天）
 }
 
 - (instancetype)init { return [self initWithStatePath:nil]; }
@@ -43,6 +44,7 @@
             path = [dir stringByAppendingPathComponent:@"throttle.json"];
         }
         _path = [path copy];
+        _dailySeconds = [NSMutableDictionary dictionary];
         _state = [[MGThrottleState alloc] init];
         _day = [self todayString];
         [self load];
@@ -67,16 +69,40 @@
     if (!data) return;
     NSDictionary *d = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![d isKindOfClass:NSDictionary.class]) return;
-    if (![[d[@"day"] description] isEqualToString:_day]) return;   // 跨天：旧数据不带过来
+
+    // 每日降频秒数与当天累计无关，跨天也要带过来（这是「哪天在压」唯一的来源）
+    NSDictionary *daily = d[@"daily"];
+    if ([daily isKindOfClass:NSDictionary.class]) {
+        for (NSString *k in daily) {
+            NSNumber *v = daily[k];
+            if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSNumber.class]) {
+                _dailySeconds[k] = v;
+            }
+        }
+    }
+
+    if (![[d[@"day"] description] isEqualToString:_day]) return;   // 当天累计：跨天不带
     _state.secondsToday = [d[@"seconds"] doubleValue];
     _state.peakTempToday = [d[@"peak"] doubleValue];
 }
 
 - (void)persist {
+    NSString *day = _day ?: [self todayString];
+    _dailySeconds[day] = @(_state.secondsToday);
+
+    // 只留最近 30 天，避免文件无限长
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSString *cutoff = [df stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-30 * 86400.0]];
+    for (NSString *k in [_dailySeconds allKeys]) {
+        if ([k compare:cutoff] == NSOrderedAscending) [_dailySeconds removeObjectForKey:k];
+    }
+
     NSDictionary *d = @{
-        @"day": _day ?: [self todayString],
+        @"day": day,
         @"seconds": @(_state.secondsToday),
         @"peak": @(isnan(_state.peakTempToday) ? 0 : _state.peakTempToday),
+        @"daily": [_dailySeconds copy],
     };
     NSData *data = [NSJSONSerialization dataWithJSONObject:d options:0 error:NULL];
     [data writeToFile:_path atomically:YES];
@@ -170,6 +196,10 @@
     [self persist];
 }
 
+- (NSDictionary<NSString *, NSNumber *> *)dailySecondsMap {
+    return [_dailySeconds copy] ?: @{};
+}
+
 - (MGThrottleState *)state {
     MGThrottleState *copy = [[MGThrottleState alloc] init];
     copy.throttled = _state.throttled;
@@ -231,6 +261,18 @@ static MGSnapshot *MGThrottleFake(BOOL hot, NSTimeInterval ts) {
         printf("降频自检: ✗ 今日降频时长没有累计\n");
         ok = NO;
     }
+    // 每日降频秒数（7 天热力卡的数据源）也要在内存里成型
+    NSDictionary<NSString *, NSNumber *> *daily = [th dailySecondsMap];
+    NSString *today = nil;
+    {
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd";
+        today = [df stringFromDate:[NSDate date]];
+    }
+    if ([daily[today] doubleValue] <= 0) {
+        printf("降频自检: ✗ 每日降频秒数未记录\n");
+        ok = NO;
+    }
 
     for (int i = 0; i < 15; i++) [th observeSnapshot:MGThrottleFake(NO, base + 6 + i)];
     MGThrottleState *coolState = [th state];
@@ -245,6 +287,12 @@ static MGSnapshot *MGThrottleFake(BOOL hot, NSTimeInterval ts) {
     if (fabs(reloaded.secondsToday - coolState.secondsToday) > 0.01) {
         printf("降频自检: ✗ 重启后今日时长丢失（%.1f → %.1f）\n",
                coolState.secondsToday, reloaded.secondsToday);
+        ok = NO;
+    }
+
+    // 重启后每日降频秒数也要能从 json 的 daily 里读回来
+    if ([th2.dailySecondsMap[today] doubleValue] <= 0) {
+        printf("降频自检: ✗ 重启后每日降频秒数丢失\n");
         ok = NO;
     }
 

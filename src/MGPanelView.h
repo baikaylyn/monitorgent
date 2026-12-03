@@ -59,6 +59,9 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 「历史」页长期档案：tempMax(7 天每日最高温) / health(30 天电池健康度) / cycle / rawMax
 @property (nonatomic, copy) NSDictionary<NSString *, id> *historyDailyBoard;
 
+/// 「历史」页：近 30 天每日降频秒数（key = "yyyy-MM-dd"），给 7 天热力卡标红
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyThrottleDays;
+
 /// 「历史」页页脚：库体积与样本行数
 @property (nonatomic, copy) NSString *historyStorageText;
 

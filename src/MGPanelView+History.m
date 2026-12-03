@@ -382,7 +382,7 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
     // ---------- 近 7 天热力 + 电池长期 ----------
     {
         const CGFloat cardW = (cw - kMGGap) / 2.0;
-        const CGFloat cardH = 96;
+        const CGFloat cardH = 107;
         NSDictionary<NSString *, id> *board = self.historyDailyBoard ?: @{};
         CGFloat leftX = x0, rightX = x0 + cardW + kMGGap;
 
@@ -398,6 +398,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 MGDrawText(@"近 7 天", NSMakeRect(leftX + kMGCardPad, cy, 90, 14), 10.5,
                            secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
 
+                // 每日降频秒数按 yyyy-MM-dd 查；顺便算出本周有几天在压、累计多少分钟
+                NSDateFormatter *dayFmt = [[NSDateFormatter alloc] init];
+                dayFmt.dateFormat = @"yyyy-MM-dd";
+                NSDictionary<NSString *, NSNumber *> *thr = self.historyThrottleDays ?: @{};
+
                 NSArray<NSNumber *> *temps = board[@"tempMax"];
                 double peak = NAN;
                 for (NSNumber *n in temps) {
@@ -412,6 +417,8 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 const CGFloat barH = 30;
                 const CGFloat gapX = 3;
                 CGFloat cellW = (inner - gapX * 6) / 7.0;
+                int thrDays = 0;
+                double thrTotal = 0;
                 NSDate *today = [NSDate date];
                 NSCalendar *cal = [NSCalendar currentCalendar];
                 for (int i = 0; i < 7; i++) {
@@ -422,6 +429,7 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                                                   value:(i - 6) toDate:today options:0];
                     NSInteger wd = [cal component:NSCalendarUnitWeekday fromDate:day];
                     NSString *label = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"][(wd - 1) % 7];
+                    NSString *dayStr = [dayFmt stringFromDate:day ?: today];
 
                     if (MGHas(v)) {
                         // 50°C 以下都按最低色，100°C 满格
@@ -441,11 +449,33 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                           NSMakeRect(bx, cy, cellW, barH) xRadius:4 yRadius:4] fill];
                     }
 
-                    MGDrawText(label, NSMakeRect(bx, cy + barH + 1, cellW, 11), 8.5,
+                    // 这天有降频就垫一条红条，一眼看出热力高还伴随被压
+                    double throttledSec = [thr[dayStr] doubleValue];
+                    if (throttledSec > 0) {
+                        thrDays++;
+                        thrTotal += throttledSec;
+                        [MGAccentDanger() setFill];
+                        NSRectFill(NSMakeRect(bx, cy + barH + 1, cellW, 2));
+                    }
+
+                    MGDrawText(label, NSMakeRect(bx, cy + barH + 4, cellW, 11), 8.5,
                                (i == 6) ? secondary : tertiary,
                                (i == 6) ? NSFontWeightSemibold : NSFontWeightRegular,
                                NSTextAlignmentCenter, NO);
                 }
+
+                // 页脚一句：把这周压了多久说清楚（红条只表示「有」，这里给量）
+                NSString *foot;
+                NSColor *footColor = tertiary;
+                if (thrDays > 0) {
+                    foot = [NSString stringWithFormat:@"本周 %d 天降频 · 累计 %.0f 分钟",
+                            thrDays, thrTotal / 60.0];
+                    footColor = MGAccentDanger();
+                } else {
+                    foot = @"本周没有降频";
+                }
+                MGDrawText(foot, NSMakeRect(leftX + kMGCardPad, cy + barH + 17, inner, 12), 8.5,
+                           footColor, NSFontWeightRegular, NSTextAlignmentLeft, NO);
             }
         }
 
@@ -485,7 +515,7 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 int valid = 0;
                 for (NSNumber *n in series) if (!isnan(n.doubleValue)) valid++;
                 if (valid >= 3) {
-                    MGDrawHistoryCurve(series, NSMakeRect(rightX + kMGCardPad, cy, inner, 20),
+                    MGDrawHistoryCurve(series, NSMakeRect(rightX + kMGCardPad, cy, inner, 26),
                                        MGAccentBatt(), 0);
                 } else {
                     MGDrawText(valid ? @"已记 1 天 · 满 3 天出趋势" : @"每天记一次 · 满 3 天出趋势",

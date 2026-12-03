@@ -412,6 +412,7 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
             panel.historyTodaySummary = MGFixtureTodaySummary();
             panel.historyStorageText = MGFixtureStorageText();
             panel.historyDailyBoard = MGFixtureDailyBoard();
+            panel.historyThrottleDays = MGFixtureThrottleDays();
         }
         const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
         if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);

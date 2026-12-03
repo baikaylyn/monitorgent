@@ -461,6 +461,7 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
     _panelView.throttleState = _lastThrottle;
+    _panelView.historyThrottleDays = [_throttle dailySecondsMap];
     _panelView.alertEvents = [_alerts recentEvents];
 
     if (_popover.isShown) {

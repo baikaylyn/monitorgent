@@ -4,6 +4,7 @@
 //
 
 #import "MGSampler.h"
+#import "MGSpikeFilter.h"
 #import "MGSMC.h"
 #import "MGEnergy.h"
 #import "MGFreqProbe.h"
@@ -86,6 +87,7 @@ typedef struct {
 
     MGTempKey *_tempKeys;
     int _tempKeyCount;
+    MGSpikeFilter *_tempFilter;   // 逐传感器的单帧尖峰过滤
 
     // CPU 负载
     processor_info_array_t _prevCPUInfo;
@@ -224,6 +226,7 @@ typedef struct {
     free(all);
     _tempKeys = picked;
     _tempKeyCount = m;
+    _tempFilter = [[MGSpikeFilter alloc] initWithCapacity:(NSUInteger)MAX(m, 1)];
 }
 
 #pragma mark - 定时
@@ -399,6 +402,7 @@ static NSString *MGTempLabel(const char *key, int ordinal) {
     NSMutableArray<MGTempReading *> *readings = [NSMutableArray arrayWithCapacity:_tempKeyCount];
     for (int i = 0; i < _tempKeyCount; i++) {
         double v = [self temperatureForKey:&_tempKeys[i].key];
+        if (_tempFilter) v = [_tempFilter acceptReading:v atIndex:(NSUInteger)i];
         if (isnan(v)) continue;
         int g = _tempKeys[i].group;
         if (isnan(maxv[g]) || v > maxv[g]) maxv[g] = v;

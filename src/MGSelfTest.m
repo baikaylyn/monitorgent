@@ -9,6 +9,7 @@
 #import "MGSampler.h"
 #import "MGPanelView.h"
 #import "MGStatusIcon.h"
+#import "MGSpikeFilter.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -492,13 +493,15 @@ int MGMainHistorySelfTest(void) {
         BOOL history = [MGHistory runSelfTest];
         BOOL throttle = [MGThrottle runSelfTest];
         BOOL alerts = [MGAlerts runSelfTest];
+        BOOL spike = [MGSpikeFilter runSelfTest];
 
-        if (history && throttle && alerts) {
-            printf("三大模块自检: ✓ 全部通过\n");
+        if (history && throttle && alerts && spike) {
+            printf("四大模块自检: ✓ 全部通过\n");
             return 0;
         }
-        printf("三大模块自检: ✗ 历史=%s 降频=%s 告警=%s\n",
-               history ? "ok" : "fail", throttle ? "ok" : "fail", alerts ? "ok" : "fail");
+        printf("四大模块自检: ✗ 历史=%s 降频=%s 告警=%s 尖峰=%s\n",
+               history ? "ok" : "fail", throttle ? "ok" : "fail",
+               alerts ? "ok" : "fail", spike ? "ok" : "fail");
         return 1;
     }
 }

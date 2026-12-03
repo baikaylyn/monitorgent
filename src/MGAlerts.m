@@ -51,6 +51,7 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
     NSTimeInterval _lastFire[MGAlertRuleCount];
     double _lastSnapshotTick;
 
+    NSMutableDictionary<NSString *, NSNumber *> *_dailyCount;   // day → 条数（保留 30 天）
     NSString *_prevPublicIP;
     BOOL _prevOnAC;
     BOOL _notificationAsked;
@@ -70,6 +71,7 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
         }
         _path = [path copy];
         _events = [NSMutableArray array];
+        _dailyCount = [NSMutableDictionary dictionary];
         for (int i = 0; i < MGAlertRuleCount; i++) {
             _holdSecs[i] = 0;
             _lastFire[i] = 0;
@@ -99,10 +101,30 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
     NSData *data = [NSData dataWithContentsOfFile:_path];
     if (!data) return;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![obj isKindOfClass:NSArray.class]) return;
+
+    // 老文件是「事件数组」，新文件是 {events, daily}；两种都认
+    NSArray *rows = nil;
+    if ([obj isKindOfClass:NSArray.class]) {
+        rows = obj;
+    } else if ([obj isKindOfClass:NSDictionary.class]) {
+        rows = ((NSDictionary *)obj)[@"events"];
+        NSDictionary *daily = ((NSDictionary *)obj)[@"daily"];
+        if ([daily isKindOfClass:NSDictionary.class]) {
+            for (NSString *k in daily) {
+                NSNumber *v = daily[k];
+                if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSNumber.class]) {
+                    _dailyCount[k] = v;
+                }
+            }
+        }
+    }
+    if (![rows isKindOfClass:NSArray.class]) return;
 
     NSTimeInterval cutoff = [NSDate timeIntervalSinceReferenceDate] - 2 * 86400.0;
-    for (NSDictionary *d in (NSArray *)obj) {
+    NSMutableDictionary<NSString *, NSNumber *> *fromEvents = [NSMutableDictionary dictionary];
+    NSDateFormatter *dayFmt = [[NSDateFormatter alloc] init];
+    dayFmt.dateFormat = @"yyyy-MM-dd";
+    for (NSDictionary *d in rows) {
         if (![d isKindOfClass:NSDictionary.class]) continue;
         NSTimeInterval at = [d[@"at"] doubleValue];
         if (at < cutoff) continue;
@@ -112,10 +134,34 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
         e.title = [d[@"title"] description] ?: @"";
         e.detail = [d[@"detail"] description] ?: @"";
         [_events addObject:e];
+
+        // 老文件（数组时代）没有 daily，用事件表补一份，免得升级后「本周」从 0 开始
+        NSString *day = [dayFmt stringFromDate:
+                         [NSDate dateWithTimeIntervalSinceReferenceDate:at]];
+        fromEvents[day] = @([fromEvents[day] integerValue] + 1);
     }
+
+    // 事件表补出来的每日计数：只在比现有值大时采纳，避免重复累加
+    BOOL migrated = NO;
+    for (NSString *day in fromEvents) {
+        if ([fromEvents[day] integerValue] > [_dailyCount[day] integerValue]) {
+            _dailyCount[day] = fromEvents[day];
+            migrated = YES;
+        }
+    }
+    // 升级后第一次读盘要有痕迹，否则不产生新告警就一直只是内存里的补数
+    if (migrated) [self persist];
 }
 
 - (void)persist {
+    // 每天的数量表只留 30 天；事件表还是 2 天（够「最近告警」用）
+    NSDateFormatter *dayFmt = [[NSDateFormatter alloc] init];
+    dayFmt.dateFormat = @"yyyy-MM-dd";
+    NSString *cut = [dayFmt stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-30 * 86400.0]];
+    for (NSString *k in [_dailyCount allKeys]) {
+        if ([k compare:cut] == NSOrderedAscending) [_dailyCount removeObjectForKey:k];
+    }
+
     NSTimeInterval cutoff = [NSDate timeIntervalSinceReferenceDate] - 2 * 86400.0;
     NSMutableArray *rows = [NSMutableArray array];
     for (MGAlertEvent *e in _events) {
@@ -124,7 +170,8 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
                           @"title": e.title ?: @"", @"detail": e.detail ?: @""}];
     }
     while (rows.count > 200) [rows removeObjectAtIndex:0];
-    NSData *data = [NSJSONSerialization dataWithJSONObject:rows options:0 error:NULL];
+    NSDictionary *box = @{@"events": rows, @"daily": [_dailyCount copy]};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:box options:0 error:NULL];
     [data writeToFile:_path atomically:YES];
 }
 
@@ -238,6 +285,12 @@ static NSString *MGBytesGB(uint64_t b) {
 
 - (void)emit:(MGAlertEvent *)e {
     [_events addObject:e];
+
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [df stringFromDate:[NSDate dateWithTimeIntervalSinceReferenceDate:e.at]];
+    _dailyCount[day] = @([_dailyCount[day] integerValue] + 1);
+
     while (_events.count > 200) [_events removeObjectAtIndex:0];
     [self persist];
 
@@ -317,8 +370,27 @@ static NSString *MGBytesGB(uint64_t b) {
     return n;
 }
 
+- (NSDictionary<NSString *, NSNumber *> *)dailyCountMap {
+    return [_dailyCount copy] ?: @{};
+}
+
+- (NSInteger)countInLastDays:(NSInteger)days {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSInteger n = 0;
+    for (NSInteger i = 0; i < days; i++) {
+        NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:-i toDate:today options:0];
+        NSString *key = [df stringFromDate:d ?: today];
+        n += [_dailyCount[key] integerValue];
+    }
+    return n;
+}
+
 - (void)clearEvents {
     [_events removeAllObjects];
+    [_dailyCount removeAllObjects];
     [self persist];
 }
 
@@ -403,10 +475,20 @@ static MGSnapshot *MGAlertFake(double cpuPct, NSTimeInterval ts) {
         ok = NO;
     }
 
+    // 每日条数表：内存里要有今天这条，重启后从 json 也要读回来
+    if ([a countInLastDays:7] <= 0 || a.dailyCountMap.count == 0) {
+        printf("告警自检: ✗ 每日告警条数未记录\n");
+        ok = NO;
+    }
+
     // 重启后记录还在
     MGAlerts *a2 = [[MGAlerts alloc] initWithStatePath:tmp];
     if ((NSInteger)a2.recentEvents.count != fired) {
         printf("告警自检: ✗ 重启后记录丢失\n");
+        ok = NO;
+    }
+    if ([a2 countInLastDays:7] <= 0) {
+        printf("告警自检: ✗ 重启后每日告警条数丢失\n");
         ok = NO;
     }
 

@@ -54,15 +54,19 @@ static NSColor *MGHistoryMetricColor(MGMetric m) {
     }
 }
 
-/// 把告警时间转成 HH:mm
+/// 告警时间：今天只给 HH:mm，跨天补上 MM-dd，否则「昨天 21:18」会被看成今天
 static NSString *MGAlertTimeText(NSTimeInterval at) {
-    static NSDateFormatter *df;
+    static NSDateFormatter *hm, *md, *key;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        df = [[NSDateFormatter alloc] init];
-        df.dateFormat = @"HH:mm";
+        hm = [[NSDateFormatter alloc] init];  hm.dateFormat = @"HH:mm";
+        md = [[NSDateFormatter alloc] init];  md.dateFormat = @"MM-dd HH:mm";
+        key = [[NSDateFormatter alloc] init]; key.dateFormat = @"yyyy-MM-dd";
     });
-    return [df stringFromDate:[NSDate dateWithTimeIntervalSinceReferenceDate:at]];
+    NSDate *d = [NSDate dateWithTimeIntervalSinceReferenceDate:at];
+    NSString *todayKey = [key stringFromDate:[NSDate date]];
+    return [[key stringFromDate:d] isEqualToString:todayKey]
+        ? [hm stringFromDate:d] : [md stringFromDate:d];
 }
 
 - (CGFloat)layoutHistoryAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
@@ -339,11 +343,26 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         if (draw) {
             MGDrawText(@"最近告警", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            NSString *countText = events.count
-                ? [NSString stringWithFormat:@"共 %lu 条", (unsigned long)events.count]
-                : @"暂无";
+            // 事件只留 2 天，「本周」要从每日条数表里加，否则跨天后数会归零
+            NSInteger week = 0;
+            {
+                NSDateFormatter *df = [[NSDateFormatter alloc] init];
+                df.dateFormat = @"yyyy-MM-dd";
+                NSCalendar *cal = [NSCalendar currentCalendar];
+                NSDate *today = [cal startOfDayForDate:[NSDate date]];
+                NSDictionary<NSString *, NSNumber *> *days = self.historyAlertDays ?: @{};
+                for (NSInteger i = 0; i < 7; i++) {
+                    NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:-i
+                                                toDate:today options:0];
+                    week += [days[[df stringFromDate:d ?: today]] integerValue];
+                }
+            }
+            NSString *countText = week > 0
+                ? [NSString stringWithFormat:@"本周 %ld 条", (long)week]
+                : @"本周暂无";
             MGDrawText(countText, NSMakeRect(x0 + cw - kMGCardPad - 120, cy, 120, 14), 9.5,
-                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+                       week > 0 ? MGAccentDanger() : tertiary,
+                       NSFontWeightRegular, NSTextAlignmentRight, NO);
         }
         cy += headH;
 
@@ -361,16 +380,16 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 MGDrawDot(NSMakePoint(x0 + kMGCardPad + 3, ry + 8), 2.6, dotColor);
 
                 NSString *time = MGAlertTimeText(e.at);
-                MGDrawText(time, NSMakeRect(x0 + cw - kMGCardPad - 40, ry + 1, 40, 12), 8.5,
+                MGDrawText(time, NSMakeRect(x0 + cw - kMGCardPad - 62, ry + 1, 62, 12), 8.5,
                            tertiary, NSFontWeightRegular, NSTextAlignmentRight, YES);
 
                 // 标题 + 详情同一行，超出裁剪，避免压到右侧时间
                 [NSGraphicsContext saveGraphicsState];
                 [[NSBezierPath bezierPathWithRect:
-                  NSMakeRect(x0 + kMGCardPad + 11, ry, innerW - 58, rowH)] addClip];
+                  NSMakeRect(x0 + kMGCardPad + 11, ry, innerW - 80, rowH)] addClip];
                 NSString *line = e.detail.length
                     ? [NSString stringWithFormat:@"%@  %@", e.title, e.detail] : e.title;
-                MGDrawText(line, NSMakeRect(x0 + kMGCardPad + 11, ry + 1, innerW - 58, 13), 9.5,
+                MGDrawText(line, NSMakeRect(x0 + kMGCardPad + 11, ry + 1, innerW - 80, 13), 9.5,
                            secondary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
                 [NSGraphicsContext restoreGraphicsState];
             }

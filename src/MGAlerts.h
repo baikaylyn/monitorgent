@@ -55,6 +55,12 @@ NSString *MGAlertRuleTitle(MGAlertRule rule);
 - (NSInteger)todayCount;
 - (void)clearEvents;
 
+/// 近 30 天每日告警条数（key = "yyyy-MM-dd"）。事件只留 2 天，跨天的量靠这张表。
+- (NSDictionary<NSString *, NSNumber *> *)dailyCountMap;
+
+/// 近 days 天（含今天）告警总条数
+- (NSInteger)countInLastDays:(NSInteger)days;
+
 /// 请求系统通知权限（用户打开「系统通知」时调）
 - (void)requestNotificationAuthorization;
 

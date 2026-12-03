@@ -358,6 +358,23 @@ NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void) {
     };
 }
 
+NSDictionary<NSString *, NSNumber *> *MGFixtureAlertDays(void) {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+
+    // 固定在「今天 -2 / -4 / -6」三天各 1 条，保证金标里的「本周 N 条」不随日期变
+    NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
+    NSArray<NSNumber *> *offsets = @[@0, @0, @0, @1, @0, @1, @0];
+    for (int i = 0; i < 7; i++) {
+        if (offsets[i].doubleValue <= 0) continue;
+        NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:(i - 6) toDate:today options:0];
+        out[[df stringFromDate:d ?: today]] = offsets[i];
+    }
+    return out;
+}
+
 NSDictionary<NSString *, NSNumber *> *MGFixtureThrottleDays(void) {
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     df.dateFormat = @"yyyy-MM-dd";

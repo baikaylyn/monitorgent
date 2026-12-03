@@ -62,6 +62,9 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 「历史」页：近 30 天每日降频秒数（key = "yyyy-MM-dd"），给 7 天热力卡标红
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyThrottleDays;
 
+/// 「历史」页：近 30 天每日告警条数（key = "yyyy-MM-dd"）
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *historyAlertDays;
+
 /// 「历史」页页脚：库体积与样本行数
 @property (nonatomic, copy) NSString *historyStorageText;
 

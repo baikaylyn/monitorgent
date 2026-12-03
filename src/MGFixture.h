@@ -41,6 +41,9 @@ NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void);
 /// 「历史」页 fixture：长期档案（7 天温度 / 30 天电池健康度 / 循环次数）
 NSDictionary<NSString *, id> *MGFixtureDailyBoard(void);
 
+/// 「历史」页 fixture：近 7 天每日告警条数（key = "yyyy-MM-dd"）
+NSDictionary<NSString *, NSNumber *> *MGFixtureAlertDays(void);
+
 /// 「历史」页 fixture：近 7 天每日降频秒数（key = "yyyy-MM-dd"）
 NSDictionary<NSString *, NSNumber *> *MGFixtureThrottleDays(void);
 

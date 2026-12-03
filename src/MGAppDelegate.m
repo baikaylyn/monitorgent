@@ -463,6 +463,7 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.throttleState = _lastThrottle;
     _panelView.historyThrottleDays = [_throttle dailySecondsMap];
     _panelView.alertEvents = [_alerts recentEvents];
+    _panelView.historyAlertDays = [_alerts dailyCountMap];
 
     if (_popover.isShown) {
         if (_panelView.page == MGPageHistory) [self prefetchHistoryIfNeeded];

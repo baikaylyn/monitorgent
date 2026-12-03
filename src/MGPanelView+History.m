@@ -11,6 +11,35 @@
 #import "MGRegistry.h"
 
 @implementation MGPanelView (History)
+/// 曲线第 idx 个点对应的时刻文本。有时刻数组就用真的（预取时按桶对齐算好的），
+/// 没有（离屏 fixture / 还没预取）就按档位与点数推算，读数不会是空的。
+- (NSString *)historyTimestampTextAtIndex:(NSUInteger)idx count:(NSUInteger)count {
+    double t = NAN;
+    NSArray<NSNumber *> *stamps = self.historyTimestamps;
+    if (idx < stamps.count) t = stamps[idx].doubleValue;
+    if (!MGHas(t) && count > 0) {
+        // 没拿到宿主回灌的时间轴（离屏 fixture / 还没预取）：按同一条规则自己推
+        NSTimeInterval bucket = MGHistoryRangeBucket(_historyRange);
+        if (bucket <= 0) bucket = 60;
+        time_t from = time(NULL) - (time_t)MGHistoryRangeDuration(_historyRange);
+        NSArray<NSNumber *> *derived = MGHistoryTimestampArray(from, bucket, (NSInteger)count);
+        if (idx < derived.count) t = derived[idx].doubleValue;
+    }
+    if (!MGHas(t)) return @"—";
+
+    static NSDateFormatter *shortFmt, *weekFmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shortFmt = [[NSDateFormatter alloc] init];
+        shortFmt.dateFormat = @"HH:mm";
+        weekFmt = [[NSDateFormatter alloc] init];
+        weekFmt.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        weekFmt.dateFormat = @"EEE HH:mm";
+    });
+    NSDate *d = [NSDate dateWithTimeIntervalSince1970:t];
+    return [(_historyRange == MGHistoryRange7D ? weekFmt : shortFmt) stringFromDate:d];
+}
+
 
 /// 六个槽位各自能在哪几个指标之间轮换。
 /// 13 个指标全部覆盖：2+2+2+2+2+3 = 13，库里存的东西一条都不浪费。
@@ -402,6 +431,10 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
             NSString *key = [NSString stringWithFormat:@"hist.chart.%d", i];
             NSRect rect = NSMakeRect(cardX, cardTop, cardW, cardH);
             _metricRects[i] = rect;
+            // 曲线矩形：只量高度那一遍也要记下来，hover 命中与离屏核对都靠它
+            _curveRects[i] = NSMakeRect(cardX + kMGCardPad,
+                                        cardTop + kMGCardPad + headH + valueH + 4,
+                                        cardInnerW, chartH);
 
             if (draw) MGDrawCard(rect);
             [self registerCard:key rect:rect tint:MGHistoryMetricColor(m)];
@@ -412,14 +445,42 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
             NSColor *tint = MGHistoryMetricColor(m);
             BOOL hovered = [self isCardHovered:key];
             BOOL rotatable = MGSlotLength(i) > 1;
-            (void)rotatable;
 
-            // 标题行：左标题，右侧平时给区间极值；鼠标停上来换成「⇄ 切换」提示
+            // 标题行：左标题，右侧平时给区间极值；停在卡片上换「⇄ 切换」；
+            // 停在曲线上则换成这个点的「时刻 · 数值」——鼠标指着哪就报哪个数。
             CGFloat titleW = MGTextWidth(MGMetricTitle(m), 9.5, NSFontWeightMedium, NO) + 4;
             MGDrawText(MGMetricTitle(m), NSMakeRect(cardX + kMGCardPad, cy, titleW, 13), 9.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
 
             NSArray<NSNumber *> *series = self.historySeries[@(m)];
+
+            // 读数要画在标题行右侧，所以先拿到曲线矩形判断鼠标在不在图上
+            NSRect chartRect = _curveRects[i];
+
+            NSUInteger probeIdx = 0;
+            double probeValue = NAN;
+            NSString *probeText = nil;
+            if (_hasMouse && series.count >= 2 && NSPointInRect(_mousePoint, chartRect)) {
+                CGFloat frac = (_mousePoint.x - NSMinX(chartRect)) / MAX(1.0, chartRect.size.width);
+                NSInteger idx = (NSInteger)lround(frac * (double)(series.count - 1));
+                if (idx < 0) idx = 0;
+                if (idx >= (NSInteger)series.count) idx = (NSInteger)series.count - 1;
+                // 刚好落在空桶上时，左右各看两个点，别让「明明指在线上」却报无样本
+                for (NSInteger d = 0; d <= 2 && isnan(probeValue); d++) {
+                    for (int sgn = -1; sgn <= 1; sgn += 2) {
+                        NSInteger k = idx + sgn * d;
+                        if (k < 0 || k >= (NSInteger)series.count) continue;
+                        double v = series[(NSUInteger)k].doubleValue;
+                        if (!isnan(v)) { probeIdx = (NSUInteger)k; probeValue = v; break; }
+                    }
+                }
+                if (MGHas(probeValue)) {
+                    probeText = [NSString stringWithFormat:@"%@ · %@",
+                                 [self historyTimestampTextAtIndex:probeIdx count:series.count],
+                                 MGMetricFormat(m, probeValue)];
+                }
+            }
+
             double lo = NAN, hi = NAN;
             for (NSNumber *num in series) {
                 double v = num.doubleValue;
@@ -427,7 +488,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                 if (isnan(lo) || v < lo) lo = v;
                 if (isnan(hi) || v > hi) hi = v;
             }
-            if (hovered && rotatable) {
+            if (probeText) {
+                MGDrawText(probeText, NSMakeRect(cardX + kMGCardPad + titleW, cy,
+                                                 cardInnerW - titleW, 12), 8.5,
+                           tint, NSFontWeightMedium, NSTextAlignmentRight, YES);
+            } else if (hovered && rotatable) {
                 MGDrawText(@"⇄ 切换", NSMakeRect(cardX + kMGCardPad + titleW, cy + 1,
                                                 cardInnerW - titleW, 12), 8.5,
                            tint, NSFontWeightMedium, NSTextAlignmentRight, NO);
@@ -478,9 +543,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                            8.5, deltaColor, NSFontWeightMedium, NSTextAlignmentRight, YES);
             }
             cy += valueH + 4;
-            MGDrawHistoryCurve(series ?: @[], prev,
-                               NSMakeRect(cardX + kMGCardPad, cy, cardInnerW, chartH),
-                               tint, MGMetricFixedMax(m));
+            MGDrawHistoryCurve(series ?: @[], prev, chartRect, tint, MGMetricFixedMax(m));
+            // 探针画在曲线之后：竖线 + 圆点，位置与曲线共用同一套纵轴换算
+            if (MGHas(probeValue)) {
+                MGDrawCurveProbe(series, prev, chartRect, probeIdx, MGMetricFixedMax(m), tint);
+            }
         }
 
         y += cardH * 3 + kMGGap * 2;
@@ -732,6 +799,15 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
 @end
 
 @implementation MGPanelView (HistoryFixture)
+
+- (void)hoverFixtureChartInSlot:(int)slot {
+    if (slot < 0 || slot > 5) return;
+    NSRect r = _curveRects[slot];
+    if (NSIsEmptyRect(r)) return;
+    _mousePoint = NSMakePoint(NSMidX(r) - 5, NSMidY(r));
+    _hasMouse = YES;
+    [self setNeedsDisplay:YES];
+}
 
 - (void)setCompareEnabledForFixture:(BOOL)on {
     _compareOn = on;

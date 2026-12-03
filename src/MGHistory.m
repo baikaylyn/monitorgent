@@ -13,6 +13,19 @@ static const NSTimeInterval kMGHistoryRetention = 7 * 86400.0;
 /// 落库窗口：60 秒一行
 static const NSTimeInterval kMGHistoryWindow = 60.0;
 
+/// 曲线时间轴：与 queryLocked 里「对齐桶再等距铺点」的算法完全一致。
+/// 抽成函数是为了自检能直接验它，不用等一次异步预取。
+NSArray<NSNumber *> *MGHistoryTimestampArray(time_t from, NSTimeInterval bucket, NSInteger points) {
+    NSMutableArray<NSNumber *> *ts = [NSMutableArray arrayWithCapacity:(NSUInteger)MAX(points, 0)];
+    if (points <= 0) return ts;
+    time_t step = (time_t)MAX(1.0, bucket);
+    time_t aligned = from - (from % step);
+    for (NSInteger i = 0; i < points; i++) {
+        [ts addObject:@((double)(aligned + step * i))];
+    }
+    return ts;
+}
+
 NSTimeInterval MGHistoryRangeDuration(MGHistoryRange r) {
     switch (r) {
         case MGHistoryRange1H:  return 3600.0;
@@ -62,6 +75,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     NSDictionary<NSString *, NSNumber *> *_todaySummary;   // 缓存，随每次 prefetch 更新
     NSString *_dailyWrittenDay;   // 当天已写过 daily 的日期串（"2026-12-03"），跨天自动失效
     NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *_prevCache;   // 上周同期（仅 7 天档）
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *_tsCache;     // 各档曲线的每个点对应的时间戳
     NSDictionary<NSString *, id> *_dailyBoard;   // 长期档案缓存：7 天温度 / 30 天健康度
 }
 
@@ -84,6 +98,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     if (self) {
         _path = [path copy];
         _prevCache = [NSMutableDictionary dictionary];
+        _tsCache = [NSMutableDictionary dictionary];
         _queue = dispatch_queue_create("com.wilkins.monitorgent.history", DISPATCH_QUEUE_SERIAL);
         _cache = [NSMutableDictionary dictionary];
         for (int r = 0; r < MGHistoryRangeCount; r++) {
@@ -313,9 +328,14 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
                                           from:pFrom to:pTo bucket:bucket points:points];
             }
         }
+        // 每个点对应的真实时间戳：与 queryLocked 对齐桶的方式完全一致，
+        // hover 读数要靠它把「第 i 个点」翻译成具体时刻。
+        NSArray<NSNumber *> *ts = MGHistoryTimestampArray(from, bucket, points);
+
         NSDictionary<NSString *, NSNumber *> *today = [self todaySummaryLocked];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_cache[@(range)] = [out mutableCopy];
+            self->_tsCache[@(range)] = [ts copy];
             if (prev) self->_prevCache = prev;
             self->_todaySummary = today;
             if (completion) completion();
@@ -365,6 +385,10 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
 - (NSArray<NSNumber *> *)cachedPreviousSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r {
     if (r != MGHistoryRange7D) return @[];
     return _prevCache[@(m)] ?: @[];
+}
+
+- (NSArray<NSNumber *> *)cachedTimestampsForRange:(MGHistoryRange)r {
+    return _tsCache[@(r)] ?: @[];
 }
 
 - (NSArray<NSNumber *> *)cachedSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r {
@@ -819,6 +843,24 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
     }
     NSLog(@"[MG] 历史自检：%ld 点中有效 %ld 点，均值 %.2f",
           (long)series.count, (long)real, real ? sum / real : 0);
+
+    // 时间轴自检：点数与曲线一致、首点对齐到桶、相邻等距
+    {
+        NSArray<NSNumber *> *ts = MGHistoryTimestampArray(now - 3600, 60,
+                                                          MGHistoryRangePoints(MGHistoryRange1H));
+        double stepOk = 1, alignOk = 1;
+        if (ts.count != (NSUInteger)MGHistoryRangePoints(MGHistoryRange1H)) stepOk = 0;
+        for (NSUInteger i = 1; i < ts.count; i++) {
+            if (fabs(ts[i].doubleValue - ts[i - 1].doubleValue - 60.0) > 0.001) stepOk = 0;
+        }
+        double first = ts.count ? ts[0].doubleValue : 0;
+        if (fmod(first, 60.0) > 0.001 && fmod(first, 60.0) < 59.999) alignOk = 0;
+        if (!stepOk || !alignOk) {
+            printf("历史自检: ✗ 时间轴不对（点数 %lu，首点 %.0f）\n",
+                   (unsigned long)ts.count, first);
+            ok = NO;
+        }
+    }
 
     if (series.count != MGHistoryRangePoints(MGHistoryRange1H)) {
         printf("历史自检: ✗ 点数不对（%ld）\n", (long)series.count);

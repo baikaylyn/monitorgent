@@ -432,6 +432,10 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         NSSize size = [panel fittingSizeForSnapshot:snap];
         panel.frame = NSMakeRect(0, 0, size.width, size.height);
 
+        // 离屏核对曲线读数：MG_RENDER_HOVER=0 表示把鼠标摆到第 0 张曲线卡上
+        const char *hoverSlot = getenv("MG_RENDER_HOVER");
+        if (hoverSlot && *hoverSlot) [panel hoverFixtureChartInSlot:atoi(hoverSlot)];
+
         // 容器负责模拟 popover 的底色，方便看深浅两种外观
         // 离屏视图既不在窗口里、又没被 display，cacheDisplay 不会触发 drawRect。
         // 干脆建好 2x 位图上下文后直接调用 drawRect:，绘制代码本身与线上完全一致。
@@ -510,6 +514,28 @@ int MGMainHistoryDump(void) {
     @autoreleasepool {
         MGHistory *h = [MGHistory shared];
         printf("%s\n", h.debugSummary.UTF8String);
+
+        // 顺带验一下 hover 读数依赖的时间轴：预取 7 天档，等后台块回来，打印首尾时刻
+        __block BOOL done = NO;
+        [h prefetchRange:MGHistoryRange7D completion:^{ done = YES; }];
+        NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        while (!done && [limit timeIntervalSinceNow] > 0) {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+        NSArray<NSNumber *> *ts = [h cachedTimestampsForRange:MGHistoryRange7D];
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"MM-dd HH:mm";
+        if (ts.count >= 2) {
+            NSString *line = [NSString stringWithFormat:@"7 天档时间轴 %lu 点  %@ → %@  步长 %.0f 秒",
+                              (unsigned long)ts.count,
+                              [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts.firstObject.doubleValue]],
+                              [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts.lastObject.doubleValue]],
+                              ts[1].doubleValue - ts[0].doubleValue];
+            printf("%s\n", line.UTF8String);
+        } else {
+            printf("7 天档时间轴：空（预取未完成）\n");
+        }
         return 0;
     }
 }

@@ -38,6 +38,11 @@ void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color);
 /// previous 非 nil 时再叠一条虚线（同一坐标范围），用于「本周 vs 上周」对比
 void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSArray<NSNumber *> * _Nullable previous,
                         NSRect rect, NSColor *color, double fixedMax);
+
+/// 曲线 hover 探针：按与曲线完全相同的坐标规则，在某一点画竖线 + 圆点。
+/// 返回该点的纵坐标（画不成就返回 NAN），调用方按需用它避让标签。
+double MGDrawCurveProbe(NSArray<NSNumber *> *values, NSArray<NSNumber *> * _Nullable previous,
+                        NSRect rect, NSUInteger index, double fixedMax, NSColor *color);
 void MGDrawCountryBadge(NSString *code, NSPoint p);
 NSString *MGWatts(double w);
 NSString *MGTemp(double t);

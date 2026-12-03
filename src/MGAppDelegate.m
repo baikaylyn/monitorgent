@@ -525,6 +525,7 @@ static const CGFloat kMGStatusIconSize = 16;
         if (values.count) series[@(i)] = values;
     }
     _panelView.historySeries = series;
+    _panelView.historyTimestamps = [_history cachedTimestampsForRange:range] ?: @[];
 
     // 7 天档 + 对比开关：把上周同期一起回灌（只在面板真要画时才拷）
     NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *prev = nil;

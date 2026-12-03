@@ -47,6 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
     MGMetric _slotMetric[6];
     BOOL _slotReady;
     NSRect _metricRects[6];
+    NSRect _curveRects[6];          // 六张曲线卡的绘图区（hover 读数命中用）
     NSRect _clearRect;              // 页脚「清空历史」按钮
     NSRect _compareRect;            // 「对比上周」开关（仅 7 天档）
     BOOL _compareOn;
@@ -83,6 +84,8 @@ MGMetric MGHistorySlotMetric(int slot, int idx);
 /// 只给离屏渲染用：把「对比上周」开关摆到指定状态（线上靠点击切）
 @interface MGPanelView (HistoryFixture)
 - (void)setCompareEnabledForFixture:(BOOL)on;
+/// 只给离屏渲染用：把鼠标摆到第 slot 张曲线卡图上，好在截图里看到 hover 读数
+- (void)hoverFixtureChartInSlot:(int)slot;
 @end
 
 /// 五页布局：各自从 y 往下排，返回排完后的 y；draw=NO 只量高度不画。

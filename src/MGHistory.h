@@ -23,6 +23,10 @@ typedef NS_ENUM(NSInteger, MGHistoryRange) {
 };
 
 NSTimeInterval MGHistoryRangeDuration(MGHistoryRange r);
+
+/// 某档曲线的时间轴（unix 秒，等距、按桶对齐），点数与曲线一致。
+/// 曲线取数与 hover 读数共用这一条规则，保证「第 i 个点」在任何地方都是同一个时刻。
+NSArray<NSNumber *> *MGHistoryTimestampArray(time_t from, NSTimeInterval bucket, NSInteger points);
 /// 每根柱子覆盖的秒数（1h→1min，24h→5min，7d→30min）
 NSTimeInterval MGHistoryRangeBucket(MGHistoryRange r);
 NSInteger MGHistoryRangePoints(MGHistoryRange r);
@@ -49,6 +53,10 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r);
 
 /// 立即把当前窗口写下去（退出前、自检用）
 - (void)flush;
+
+/// 该档曲线每个点对应的时间戳（unix 秒），点数与曲线一一对应；没预取过返回空数组。
+/// hover 读数靠它把点索引翻译成具体时刻。
+- (NSArray<NSNumber *> *)cachedTimestampsForRange:(MGHistoryRange)r;
 
 /// 缓存里的曲线，可能为空数组；调用前先 prefetchRange:
 - (NSArray<NSNumber *> *)cachedSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r;

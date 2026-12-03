@@ -41,6 +41,10 @@ typedef NS_ENUM(NSInteger, MGPage) {
 /// 「历史」页：已按当前范围查好的曲线，key = MGMetric（NSNumber），value = 等距时间轴上的值（NAN = 缺）
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSNumber *> *> *historySeries;
 
+/// 当前档位每个点对应的时间戳（unix 秒，点数与曲线一致）；曲线 hover 读数用它翻译时刻。
+/// 没给（比如离屏 fixture）时面板按档位自己推算，读数照样有。
+@property (nonatomic, copy) NSArray<NSNumber *> *historyTimestamps;
+
 /// 「历史」页：当前选中的时间范围
 @property (nonatomic) MGHistoryRange historyRange;
 

@@ -485,6 +485,42 @@ void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
     MGDrawSparklineScaled(values, rect, color, 0);
 }
 
+/// 曲线的纵轴范围。曲线本体和 hover 探针必须用同一套换算，否则探针点会浮在线上方或下方。
+/// 返回 NO 表示数据不足（有效点少于 2 个），不要画。
+static BOOL MGCurveScale(NSArray<NSNumber *> *values, NSArray<NSNumber *> *previous,
+                         double fixedMax, double *outMin, double *outMax, double *outSpan) {
+    NSInteger valid = 0;
+    double minV = 0, maxV = 0;
+    if (fixedMax > 0) {
+        minV = 0;
+        maxV = fixedMax;
+        *outMin = minV; *outMax = maxV;
+        *outSpan = (maxV - minV > 0) ? (maxV - minV) : 1;
+        return YES;
+    }
+    // 对比模式下两条线必须共用一套坐标，否则「上周高」会被看成「本周低」
+    for (NSArray<NSNumber *> *arr in @[values, previous ?: @[]]) {
+        for (NSNumber *num in arr) {
+            double v = num.doubleValue;
+            if (isnan(v)) continue;
+            valid++;
+            if (valid == 1) { minV = maxV = v; continue; }
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+    }
+    if (valid < 2) return NO;
+    if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
+    double pad = (maxV - minV) * 0.15;
+    minV -= pad;
+    maxV += pad;
+    if (minV < 0) minV = 0;
+    *outMin = minV;
+    *outMax = maxV;
+    *outSpan = (maxV - minV > 0) ? (maxV - minV) : 1;
+    return YES;
+}
+
 void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSArray<NSNumber *> *previous,
                         NSRect rect, NSColor *color, double fixedMax) {
     if (rect.size.width < 20 || rect.size.height < 10) return;
@@ -515,34 +551,10 @@ void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSArray<NSNumber *> *previo
         return;
     }
 
-    double minV = 0, maxV = 0;
-    if (fixedMax > 0) {
-        minV = 0;
-        maxV = fixedMax;
-    } else {
-        NSInteger valid = 0;
-        // 对比模式下两条线必须共用一套坐标，否则「上周高」会被看成「本周低」
-        for (NSArray<NSNumber *> *arr in @[values, previous ?: @[]]) {
-            for (NSNumber *num in arr) {
-                double v = num.doubleValue;
-                if (isnan(v)) continue;
-                valid++;
-                if (valid == 1) { minV = maxV = v; continue; }
-                if (v < minV) minV = v;
-                if (v > maxV) maxV = v;
-            }
-        }
-        // 走到这里 valid 至少是 2（上面已统一挡掉更少的情况）
-        if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
-        double pad = (maxV - minV) * 0.15;
-        minV -= pad;
-        maxV += pad;
-        if (minV < 0) minV = 0;
-    }
+    double minV = 0, maxV = 0, span = 1;
+    MGCurveScale(values, previous, fixedMax, &minV, &maxV, &span);
 
     CGFloat stepX = rect.size.width / (CGFloat)(n - 1);
-    double span = maxV - minV;
-    if (span <= 0) span = 1;
 
     [NSGraphicsContext saveGraphicsState];
     [[NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0, -1)] addClip];
@@ -866,4 +878,31 @@ NSString *MGRate(double bps) {
     if (isnan(bps) || bps < 0) return @"—";
     if (bps < 1) return @"0 B/s";
     return [MGBytesShort(bps) stringByAppendingString:@"/s"];
+}
+
+double MGDrawCurveProbe(NSArray<NSNumber *> *values, NSArray<NSNumber *> *previous,
+                        NSRect rect, NSUInteger index, double fixedMax, NSColor *color) {
+    if (rect.size.width < 20 || values.count < 2 || index >= values.count) return NAN;
+    double v = values[index].doubleValue;
+    if (isnan(v)) return NAN;
+
+    double minV = 0, maxV = 0, span = 1;
+    if (!MGCurveScale(values, previous, fixedMax, &minV, &maxV, &span)) return NAN;
+
+    if (v < minV) v = minV;
+    if (v > maxV) v = maxV;
+    CGFloat x = NSMinX(rect) + rect.size.width / (CGFloat)(values.count - 1) * (CGFloat)index;
+    CGFloat y = NSMaxY(rect) - (CGFloat)((v - minV) / span) * rect.size.height;
+
+    [NSGraphicsContext saveGraphicsState];
+    [[NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0, -1)] addClip];
+    [[color colorWithAlphaComponent:0.38] setStroke];
+    NSBezierPath *line = [NSBezierPath bezierPath];
+    [line moveToPoint:NSMakePoint(x, NSMinY(rect))];
+    [line lineToPoint:NSMakePoint(x, NSMaxY(rect))];
+    line.lineWidth = 1;
+    [line stroke];
+    MGDrawDot(NSMakePoint(x, y), 2.4, color);
+    [NSGraphicsContext restoreGraphicsState];
+    return (double)y;
 }

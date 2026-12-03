@@ -61,6 +61,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     NSTimeInterval _lastPrune;          // 上次裁剪的墙钟，满 24 小时再裁一次
     NSDictionary<NSString *, NSNumber *> *_todaySummary;   // 缓存，随每次 prefetch 更新
     NSString *_dailyWrittenDay;   // 当天已写过 daily 的日期串（"2026-12-03"），跨天自动失效
+    NSDictionary<NSString *, id> *_dailyBoard;   // 长期档案缓存：7 天温度 / 30 天健康度
 }
 
 + (instancetype)shared {
@@ -539,6 +540,115 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     });
 }
 
+#pragma mark - 长期档案（7 天热力 / 30 天电池）
+
+/// 最近 n 天（含今天）的日期串，升序
+static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSMutableArray<NSString *> *out = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
+    for (NSInteger i = n - 1; i >= 0; i--) {
+        NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:-i toDate:today options:0];
+        [out addObject:[df stringFromDate:d ?: today]];
+    }
+    return out;
+}
+
+/// 最近 7 天每日最高 CPU 温度；没数据的天填 NAN
+- (NSArray<NSNumber *> *)weeklyTempMaxLocked:(NSInteger)days {
+    NSArray<NSString *> *dayStrs = MGLastDayStrings(days);
+    if (!_db || dayStrs.count == 0) return @[];
+
+    NSMutableDictionary<NSString *, NSNumber *> *map = [NSMutableDictionary dictionary];
+    sqlite3_stmt *st = NULL;
+    const char *sql =
+        "SELECT date(ts, 'unixepoch', 'localtime') AS d, MAX(value) FROM samples "
+        "WHERE metric = ?1 AND ts >= ?2 GROUP BY d";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) == SQLITE_OK) {
+        NSString *key = MGMetricKey(MGMetricCPUTemp);
+        sqlite3_bind_text(st, 1, key.UTF8String, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 2, (sqlite3_int64)[[NSDate dateWithTimeIntervalSinceNow:
+                              -(days + 1) * 86400.0] timeIntervalSince1970]);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *d = (const char *)sqlite3_column_text(st, 0);
+            if (!d) continue;
+            map[[NSString stringWithUTF8String:d]] = @(sqlite3_column_double(st, 1));
+        }
+        sqlite3_finalize(st);
+    }
+    NSMutableArray<NSNumber *> *out = [NSMutableArray arrayWithCapacity:(NSUInteger)days];
+    for (NSString *day in dayStrs) {
+        [out addObject:map[day] ?: @(NAN)];
+    }
+    return out;
+}
+
+/// daily 表某指标最近 days 天的值（缺的填 NAN，按日期升序）
+- (NSArray<NSNumber *> *)dailySeriesLocked:(NSString *)metric days:(NSInteger)days {
+    NSArray<NSString *> *dayStrs = MGLastDayStrings(days);
+    if (!_db || dayStrs.count == 0) return @[];
+
+    NSMutableDictionary<NSString *, NSNumber *> *map = [NSMutableDictionary dictionary];
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT day, value FROM daily WHERE metric = ?1 AND day >= ?2";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, metric.UTF8String, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, dayStrs.firstObject.UTF8String, -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *d = (const char *)sqlite3_column_text(st, 0);
+            if (!d) continue;
+            map[[NSString stringWithUTF8String:d]] = @(sqlite3_column_double(st, 1));
+        }
+        sqlite3_finalize(st);
+    }
+    NSMutableArray<NSNumber *> *out = [NSMutableArray arrayWithCapacity:(NSUInteger)days];
+    for (NSString *day in dayStrs) {
+        [out addObject:map[day] ?: @(NAN)];
+    }
+    return out;
+}
+
+/// daily 表里某指标的最后一个值（循环次数这类只关心最新值的指标）
+- (NSNumber *)latestDailyLocked:(NSString *)metric {
+    if (!_db) return nil;
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT value FROM daily WHERE metric = ?1 ORDER BY day DESC LIMIT 1";
+    NSNumber *out = nil;
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, metric.UTF8String, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW) out = @(sqlite3_column_double(st, 0));
+        sqlite3_finalize(st);
+    }
+    return out;
+}
+
+- (void)prefetchDailyBoardWithCompletion:(void (^)(void))completion {
+    if (![self open]) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), completion);
+        return;
+    }
+    dispatch_async(_queue, ^{
+        NSMutableDictionary<NSString *, id> *board = [NSMutableDictionary dictionary];
+        board[@"tempMax"] = [self weeklyTempMaxLocked:7] ?: @[];
+        board[@"health"] = [self dailySeriesLocked:@"batteryhealth" days:30] ?: @[];
+        NSNumber *cycle = [self latestDailyLocked:@"cyclecount"];
+        NSNumber *rawMax = [self latestDailyLocked:@"rawmax"];
+        if (cycle) board[@"cycle"] = cycle;
+        if (rawMax) board[@"rawMax"] = rawMax;
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_dailyBoard = [board copy];
+            if (completion) completion();
+        });
+    });
+}
+
+- (NSDictionary<NSString *, id> *)cachedDailyBoard {
+    return _dailyBoard ?: @{};
+}
+
 #pragma mark - 清理
 
 - (NSString *)debugSummary {
@@ -559,7 +669,11 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
         }
     });
     __block NSDictionary<NSString *, NSNumber *> *today = nil;
-    dispatch_sync(_queue, ^{ today = [self todaySummaryLocked]; });
+    __block NSArray<NSNumber *> *week = nil;
+    dispatch_sync(_queue, ^{
+        today = [self todaySummaryLocked];
+        week = [self weeklyTempMaxLocked:7];
+    });
     if (count == 0) return [NSString stringWithFormat:@"库=%@  暂无样本", self.databasePath];
 
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
@@ -575,8 +689,12 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
                    today[@"batteryFirst"].doubleValue, today[@"batteryLast"].doubleValue,
                    (long)today[@"sampleWindows"].integerValue];
     }
-    return [NSString stringWithFormat:@"库=%@  样本 %ld 行  %@ → %@\n%@\n%@",
-            self.databasePath, (long)count, a, b, storage, summary];
+    NSMutableString *w = [NSMutableString stringWithString:@"近 7 天最高温 "];
+    for (NSNumber *n in week) {
+        [w appendFormat:@"%@ ", isnan(n.doubleValue) ? @"—" : [NSString stringWithFormat:@"%.0f", n.doubleValue]];
+    }
+    return [NSString stringWithFormat:@"库=%@  样本 %ld 行  %@ → %@\n%@\n%@\n%@",
+            self.databasePath, (long)count, a, b, storage, summary, w];
 }
 
 - (void)clearAll {

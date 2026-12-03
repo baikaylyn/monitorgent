@@ -79,6 +79,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGAlerts *_alerts;
     BOOL _historyFetching;
     NSTimeInterval _historyFetchedAt;
+    NSTimeInterval _dailyBoardFetchedAt;   // 长期档案 5 分钟刷一次就够
     MGThrottleState *_lastThrottle;      // 每帧缓一份，菜单栏红标与面板共用，别各取一次
 
     MGStatusMode _mode;
@@ -306,6 +307,8 @@ static const CGFloat kMGStatusIconSize = 16;
         [self->_history clearAll];
         self->_historyFetching = NO;
         self->_historyFetchedAt = 0;
+        self->_dailyBoardFetchedAt = 0;
+        self->_panelView.historyDailyBoard = @{};
         [self applyHistorySeriesForRange:self->_panelView.historyRange];
         [self resizePanelToFit];
     };
@@ -482,6 +485,17 @@ static const CGFloat kMGStatusIconSize = 16;
 
     MGHistoryRange range = _panelView.historyRange;
     __weak typeof(self) weakSelf = self;
+
+    // 长期档案（7 天温度 / 30 天电池）跟历史查询一起刷，但它一天才变一次，5 分钟足够
+    if (now - _dailyBoardFetchedAt > 300.0) {
+        _dailyBoardFetchedAt = now;
+        [_history prefetchDailyBoardWithCompletion:^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            self->_panelView.historyDailyBoard = [self->_history cachedDailyBoard];
+        }];
+    }
+
     [_history prefetchRange:range completion:^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
@@ -781,6 +795,22 @@ static const CGFloat kMGStatusIconSize = 16;
     alertClear.target = self;
     [histMenu addItem:alertClear];
 
+    [histMenu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *openFolder = [[NSMenuItem alloc] initWithTitle:@"打开历史文件夹"
+                                                        action:@selector(openHistoryFolder:)
+                                                 keyEquivalent:@""];
+    openFolder.target = self;
+    openFolder.toolTip = @"history.db 所在目录，可以整个拷走或备份。";
+    [histMenu addItem:openFolder];
+
+    NSMenuItem *copyCsv = [[NSMenuItem alloc] initWithTitle:@"复制历史 CSV 到剪贴板"
+                                                     action:@selector(copyHistoryCSV:)
+                                              keyEquivalent:@""];
+    copyCsv.target = self;
+    copyCsv.toolTip = @"长表「时间,指标,数值」，直接粘进 Excel / Numbers 就能透视。";
+    [histMenu addItem:copyCsv];
+
     histRoot.submenu = histMenu;
     [menu addItem:histRoot];
 
@@ -878,6 +908,34 @@ static const CGFloat kMGStatusIconSize = 16;
 
 - (void)sendTestNotification:(id)sender {
     [_alerts sendTestNotification];
+}
+
+- (void)openHistoryFolder:(id)sender {
+    NSString *dir = [_history.databasePath stringByDeletingLastPathComponent];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:dir]];
+}
+
+- (void)copyHistoryCSV:(id)sender {
+    // 导出成临时 CSV 再读回字符串：避免再写一套「只拼字符串不落盘」的分支
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"mg-history-copy.csv"];
+    NSError *err = nil;
+    if (![_history exportToPath:tmp json:NO error:&err]) {
+        NSLog(@"[MG] 复制历史 CSV 失败：%@", err.localizedDescription ?: @"未知错误");
+        NSBeep();
+        return;
+    }
+    NSString *csv = [NSString stringWithContentsOfFile:tmp encoding:NSUTF8StringEncoding error:NULL];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+    if (!csv.length) {
+        NSLog(@"[MG] 复制历史 CSV：导出为空，库里还没有样本");
+        NSBeep();
+        return;
+    }
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:csv forType:NSPasteboardTypeString];
+    NSInteger lines = [[csv componentsSeparatedByString:@"\n"] count] - 1;
+    NSLog(@"[MG] 已复制历史 CSV 到剪贴板：%ld 行", (long)lines);
 }
 
 - (void)clearAlertEvents:(id)sender {

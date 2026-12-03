@@ -379,6 +379,125 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
         y = cardTop + cardH + kMGGap;
     }
 
+    // ---------- 近 7 天热力 + 电池长期 ----------
+    {
+        const CGFloat cardW = (cw - kMGGap) / 2.0;
+        const CGFloat cardH = 96;
+        NSDictionary<NSString *, id> *board = self.historyDailyBoard ?: @{};
+        CGFloat leftX = x0, rightX = x0 + cardW + kMGGap;
+
+        // 左：近 7 天每日最高 CPU 温度，按热度上色
+        {
+            NSRect rect = NSMakeRect(leftX, y, cardW, cardH);
+            if (draw) MGDrawCard(rect);
+            [self registerCard:@"hist.weekly" rect:rect tint:MGAccentWarm()];
+
+            if (draw) {
+                CGFloat inner = cardW - kMGCardPad * 2;
+                CGFloat cy = y + kMGCardPad;
+                MGDrawText(@"近 7 天", NSMakeRect(leftX + kMGCardPad, cy, 90, 14), 10.5,
+                           secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+
+                NSArray<NSNumber *> *temps = board[@"tempMax"];
+                double peak = NAN;
+                for (NSNumber *n in temps) {
+                    if (isnan(n.doubleValue)) continue;
+                    if (isnan(peak) || n.doubleValue > peak) peak = n.doubleValue;
+                }
+                MGDrawText(MGHas(peak) ? [NSString stringWithFormat:@"最高 %.0f°C", peak]
+                                       : @"—", NSMakeRect(leftX + cardW - kMGCardPad - 90, cy, 90, 14),
+                           9, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+                cy += 15;
+
+                const CGFloat barH = 30;
+                const CGFloat gapX = 3;
+                CGFloat cellW = (inner - gapX * 6) / 7.0;
+                NSDate *today = [NSDate date];
+                NSCalendar *cal = [NSCalendar currentCalendar];
+                for (int i = 0; i < 7; i++) {
+                    double v = (i < (int)temps.count) ? temps[i].doubleValue : NAN;
+                    CGFloat bx = leftX + kMGCardPad + (cellW + gapX) * i;
+
+                    NSDate *day = [cal dateByAddingUnit:NSCalendarUnitDay
+                                                  value:(i - 6) toDate:today options:0];
+                    NSInteger wd = [cal component:NSCalendarUnitWeekday fromDate:day];
+                    NSString *label = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"][(wd - 1) % 7];
+
+                    if (MGHas(v)) {
+                        // 50°C 以下都按最低色，100°C 满格
+                        double t = MIN(1.0, MAX(0.0, (v - 50.0) / 50.0));
+                        CGFloat hh = MAX(4, barH * (0.25 + 0.75 * t));
+                        NSColor *c = (v >= 85) ? MGAccentDanger()
+                                  : (v >= 70) ? MGAccentWarm() : MGAccentBatt();
+                        NSRect bar = NSMakeRect(bx, cy + barH - hh, cellW, hh);
+                        [[c colorWithAlphaComponent:0.22] setFill];
+                        [[NSBezierPath bezierPathWithRoundedRect:
+                          NSMakeRect(bx, cy, cellW, barH) xRadius:4 yRadius:4] fill];
+                        [c setFill];
+                        [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:4 yRadius:4] fill];
+                    } else {
+                        [[MGTrackFill() colorWithAlphaComponent:0.5] setFill];
+                        [[NSBezierPath bezierPathWithRoundedRect:
+                          NSMakeRect(bx, cy, cellW, barH) xRadius:4 yRadius:4] fill];
+                    }
+
+                    MGDrawText(label, NSMakeRect(bx, cy + barH + 1, cellW, 11), 8.5,
+                               (i == 6) ? secondary : tertiary,
+                               (i == 6) ? NSFontWeightSemibold : NSFontWeightRegular,
+                               NSTextAlignmentCenter, NO);
+                }
+            }
+        }
+
+        // 右：电池长期（健康度 + 循环次数 + 30 天趋势）
+        {
+            NSRect rect = NSMakeRect(rightX, y, cardW, cardH);
+            if (draw) MGDrawCard(rect);
+            [self registerCard:@"hist.battery" rect:rect tint:MGAccentBatt()];
+
+            if (draw) {
+                CGFloat inner = cardW - kMGCardPad * 2;
+                CGFloat cy = y + kMGCardPad;
+                MGDrawText(@"电池长期", NSMakeRect(rightX + kMGCardPad, cy, 90, 14), 10.5,
+                           secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                MGDrawText(@"30 天", NSMakeRect(rightX + cardW - kMGCardPad - 60, cy, 60, 14),
+                           9, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+                cy += 15;
+
+                double health = s.battery.healthPercent;
+                NSString *healthText = MGHas(health)
+                    ? [NSString stringWithFormat:@"%.0f%%", health] : @"—";
+                MGDrawText(healthText, NSMakeRect(rightX + kMGCardPad, cy, 100, 20), 16,
+                           MGHas(health) ? [NSColor labelColor] : tertiary,
+                           NSFontWeightSemibold, NSTextAlignmentLeft, YES);
+
+                NSString *side = @"健康度";
+                NSNumber *cycle = board[@"cycle"];
+                if (cycle && cycle.integerValue > 0) {
+                    side = [NSString stringWithFormat:@"健康度 · 循环 %ld 次",
+                            (long)cycle.integerValue];
+                }
+                MGDrawText(side, NSMakeRect(rightX + kMGCardPad, cy + 18, inner, 11), 8.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                cy += 34;
+
+                NSArray<NSNumber *> *series = board[@"health"];
+                int valid = 0;
+                for (NSNumber *n in series) if (!isnan(n.doubleValue)) valid++;
+                if (valid >= 3) {
+                    MGDrawHistoryCurve(series, NSMakeRect(rightX + kMGCardPad, cy, inner, 20),
+                                       MGAccentBatt(), 0);
+                } else {
+                    MGDrawText(valid ? @"已记 1 天 · 满 3 天出趋势" : @"每天记一次 · 满 3 天出趋势",
+                               NSMakeRect(rightX + kMGCardPad, cy, inner, 12), 8.5,
+                               tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                }
+            }
+        }
+
+        y += cardH + kMGGap;
+    }
+
     // ---------- 库页脚：体积/行数 + 清空 ----------
     {
         const CGFloat rowH = 18;

@@ -358,6 +358,25 @@ NSDictionary<NSString *, NSNumber *> *MGFixtureTodaySummary(void) {
     };
 }
 
+NSDictionary<NSString *, id> *MGFixtureDailyBoard(void) {
+    NSMutableArray<NSNumber *> *temps = [NSMutableArray arrayWithCapacity:7];
+    double t[] = {68, 72, 81, 88, 76, 93, 84};
+    for (int i = 0; i < 7; i++) [temps addObject:@(t[i])];
+
+    // 30 天健康度：与快照的 100% 对齐，缓降到 98.4，带一点噪声
+    NSMutableArray<NSNumber *> *health = [NSMutableArray arrayWithCapacity:30];
+    for (int i = 0; i < 30; i++) {
+        [health addObject:@(100.0 - i * 0.055 + 0.18 * sin(i * 1.7))];
+    }
+
+    return @{
+        @"tempMax": temps,
+        @"health": health,
+        @"cycle": @(128),
+        @"rawMax": @(5240),
+    };
+}
+
 NSString *MGFixtureStorageText(void) {
     return @"库 1.2 MB · 样本 1.0 万行 · 保留 7 天";
 }

@@ -77,6 +77,13 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r);
 /// batteryFirst / batteryLast / sampleWindows，取不到为 NAN
 - (NSDictionary<NSString *, NSNumber *> *)cachedTodaySummary;
 
+/// 长期档案（异步刷新后回主线程缓存）：
+///   tempMax  —— 最近 7 天每日最高 CPU 温度（缺的为 NAN，按日期升序）
+///   health   —— 最近 30 天每日电池健康度（缺的为 NAN）
+///   cycle / rawMax —— daily 表里最后一次记录的值（NSNumber，可能为 nil）
+- (void)prefetchDailyBoardWithCompletion:(nullable void (^)(void))completion;
+- (NSDictionary<NSString *, id> *)cachedDailyBoard;
+
 /// 导出原始样本（长表：时间, 指标, 数值），Excel / Numbers 可直接透视
 - (BOOL)exportToPath:(NSString *)path json:(BOOL)json error:(NSError **)error;
 

@@ -8,6 +8,9 @@
 
 #import <Foundation/Foundation.h>
 #import "MGTypes.h"
+#import "MGHistory.h"
+#import "MGThrottle.h"
+#import "MGAlerts.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -24,5 +27,15 @@ void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
                         NSArray<NSNumber *> *_Nullable *_Nonnull netUp,
                         NSArray<NSNumber *> *_Nullable *_Nonnull diskRead,
                         NSArray<NSNumber *> *_Nullable *_Nonnull diskWrite);
+
+/// 「历史」页 fixture：4 条回看曲线（key = MGMetric），长度按范围决定。
+/// 其中整机功率故意留一段 NAN 空洞，用来核对「缺数据断线」的绘制。
+NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixtureHistorySeries(MGHistoryRange range);
+
+/// 「历史」页 fixture：一个正在降频的状态（文案与数值固定）
+MGThrottleState *MGFixtureThrottle(void);
+
+/// 「历史」页 fixture：三条告警（时间戳固定，仅用于排版核对）
+NSArray<MGAlertEvent *> *MGFixtureAlerts(void);
 
 NS_ASSUME_NONNULL_END

@@ -402,6 +402,14 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         panel.diskWriteHistory = diskWrite;
         panel.refreshText = @"1.0s";
         panel.page = (MGPage)page;
+
+        // 「历史」页的数据由宿主回灌，离屏渲染时用 fixture 顶上
+        if (page == MGPageHistory) {
+            panel.historyRange = MGHistoryRange24H;
+            panel.historySeries = MGFixtureHistorySeries(MGHistoryRange24H);
+            panel.throttleState = MGFixtureThrottle();
+            panel.alertEvents = MGFixtureAlerts();
+        }
         const char *maxH = getenv("MG_MAX_HEIGHT");   // 验证高度收敛：MG_MAX_HEIGHT=900
         if (maxH && atof(maxH) > 0) panel.maxHeight = atof(maxH);
 
@@ -467,5 +475,29 @@ int MGRenderFixtureToPNG(const char *path, BOOL dark, NSInteger page) {
         MGFixtureHistories(&power, &temp, &mem, &cu, &cs, &nd, &nu, &dr, &dw);
         return MGRenderPanelCommon(MGFixtureSnapshot(), power, temp, mem, cu, cs,
                                    nd, nu, dr, dw, page, dark, path);
+    }
+}
+
+int MGMainHistorySelfTest(void) {
+    @autoreleasepool {
+        BOOL history = [MGHistory runSelfTest];
+        BOOL throttle = [MGThrottle runSelfTest];
+        BOOL alerts = [MGAlerts runSelfTest];
+
+        if (history && throttle && alerts) {
+            printf("三大模块自检: ✓ 全部通过\n");
+            return 0;
+        }
+        printf("三大模块自检: ✗ 历史=%s 降频=%s 告警=%s\n",
+               history ? "ok" : "fail", throttle ? "ok" : "fail", alerts ? "ok" : "fail");
+        return 1;
+    }
+}
+
+int MGMainHistoryDump(void) {
+    @autoreleasepool {
+        MGHistory *h = [MGHistory shared];
+        printf("%s\n", h.debugSummary.UTF8String);
+        return 0;
     }
 }

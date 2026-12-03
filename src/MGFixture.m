@@ -286,3 +286,72 @@ void MGFixtureHistories(NSArray<NSNumber *> *_Nullable *_Nonnull power,
     *diskRead = dr;
     *diskWrite = dw;
 }
+
+NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixtureHistorySeries(MGHistoryRange range) {
+    NSUInteger n = MGHistoryRangePoints(range);
+    NSMutableArray<NSNumber *> *power = [NSMutableArray arrayWithCapacity:n];
+    NSMutableArray<NSNumber *> *temp = [NSMutableArray arrayWithCapacity:n];
+    NSMutableArray<NSNumber *> *mem = [NSMutableArray arrayWithCapacity:n];
+    NSMutableArray<NSNumber *> *net = [NSMutableArray arrayWithCapacity:n];
+
+    // 越长的范围起伏越大，看起来才像真的历史，而不是同一段曲线的缩放
+    double amp = (range == MGHistoryRange1H) ? 1.0 : (range == MGHistoryRange24H ? 1.8 : 2.6);
+
+    for (NSUInteger i = 0; i < n; i++) {
+        double t = (double)i;
+        [power addObject:@(MAX(0.4, 42.0 + amp * (1.4 * sin(t * 0.21) + 0.9 * sin(t * 0.57 + 1.2))))];
+        [temp addObject:@(58.0 + amp * (2.2 * sin(t * 0.17 + 0.4) + 1.1 * sin(t * 0.63)))];
+        [mem addObject:@(52.0 + amp * (0.8 * sin(t * 0.11 + 2.0) + 0.4 * sin(t * 0.41)))];
+        double burst = (i % 29 < 4) ? 2.6 : 1.0;
+        [net addObject:@(2.4e6 * burst * (0.5 + 0.5 * fabs(sin(t * 0.19 + 0.7))))];
+    }
+
+    // 留一段空洞：核对断线而不是被拉平
+    NSUInteger gapStart = n / 3, gapLen = MAX((NSUInteger)4, n / 20);
+    for (NSUInteger i = gapStart; i < MIN(n - 2, gapStart + gapLen); i++) {
+        power[i] = @(NAN);
+    }
+
+    return @{
+        @(MGMetricPower): power,
+        @(MGMetricCPUTemp): temp,
+        @(MGMetricMemoryUsed): mem,
+        @(MGMetricNetDown): net,
+    };
+}
+
+MGThrottleState *MGFixtureThrottle(void) {
+    MGThrottleState *t = [[MGThrottleState alloc] init];
+    t.throttled = YES;
+    t.secondsToday = 1320;      // 22 分钟
+    t.peakTempToday = 96.4;
+    t.currentTemp = 92.1;
+    t.freqRatio = 0.71;
+    t.currentRun = 184;
+    t.reason = @"92°C · P 核 3.12 / 4.40 GHz";
+    return t;
+}
+
+NSArray<MGAlertEvent *> *MGFixtureAlerts(void) {
+    NSTimeInterval base = 800000000.0;   // 固定基准，避免金标随运行时间变化
+
+    MGAlertEvent *a = [[MGAlertEvent alloc] init];
+    a.rule = MGAlertRuleTemp;
+    a.at = base + 3 * 3600 + 12 * 60;
+    a.title = @"温度过高";
+    a.detail = @"CPU 温度 96.4 °C";
+
+    MGAlertEvent *b = [[MGAlertEvent alloc] init];
+    b.rule = MGAlertRuleAdapter;
+    b.at = base + 5 * 3600 + 41 * 60;
+    b.title = @"适配器功率不足";
+    b.detail = @"输入 28.4 W < 负载 41.8 W";
+
+    MGAlertEvent *c = [[MGAlertEvent alloc] init];
+    c.rule = MGAlertRuleMemory;
+    c.at = base + 7 * 3600 + 5 * 60;
+    c.title = @"内存压力危急";
+    c.detail = @"内存压力：危急 · 已用 88%";
+
+    return @[c, b, a];   // 新→旧
+}

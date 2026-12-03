@@ -43,8 +43,8 @@ if grep -qE "失败|错误|ERROR|Error" "$OUT/selftest.txt"; then
     FAIL=1
 fi
 
-echo "② 金标比对（五页 × 深浅，固定 fixture 渲染）"
-for page in 0 1 2 3 4; do
+echo "② 金标比对（六页 × 深浅，固定 fixture 渲染）"
+for page in 0 1 2 3 4 5; do
     if "$BIN" --render-fixture "$OUT/panel-$page-dark.png" "$page" >/dev/null 2>&1 &&
        "$BIN" --render-fixture-light "$OUT/panel-$page-light.png" "$page" >/dev/null 2>&1; then
         for mode in dark light; do
@@ -61,7 +61,20 @@ for page in 0 1 2 3 4; do
     fi
 done
 
-echo "③ 签名"
+echo "③ 历史 / 降频 / 告警模块自检（--history-selftest）"
+if "$BIN" --history-selftest >"$OUT/history-selftest.txt" 2>&1; then
+    echo "   exit=0"
+else
+    echo "   ✗ 模块自检失败"
+    cat "$OUT/history-selftest.txt"
+    FAIL=1
+fi
+if grep -q "✗" "$OUT/history-selftest.txt"; then
+    echo "   ✗ 模块自检输出含失败标记"
+    FAIL=1
+fi
+
+echo "④ 签名"
 if codesign --verify --deep --strict MonitorGent.app 2>/dev/null; then
     echo "   PASS"
 else

@@ -27,6 +27,8 @@ clang -fobjc-arc -O2 -Wall \
       -framework QuartzCore \
       -framework ServiceManagement \
       -framework CoreWLAN \
+      -framework UserNotifications \
+      -lsqlite3 \
       src/*.m \
       -o build/MonitorGent
 echo "   build/MonitorGent"

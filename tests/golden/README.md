@@ -8,14 +8,14 @@
 无法当基线。因此新增了测试专用入口：
 
 ```
-./build/MonitorGent --render-fixture       out.png [0..4]   深色
-./build/MonitorGent --render-fixture-light out.png [0..4]   浅色
+./build/MonitorGent --render-fixture       out.png [0..5]   深色
+./build/MonitorGent --render-fixture-light out.png [0..5]   浅色
 ```
 
 它用 `src/MGFixture.m` 里写死的一份 `MGSnapshot` + 固定历史曲线渲染，
 **输出逐字节稳定**（2026-11-25 实测两次 SHA-256 相同），才具备可比性。
 
-页码：0 概览 / 1 内存 / 2 电池 / 3 I/O / 4 传感器。
+页码：0 概览 / 1 内存 / 2 电池 / 3 I/O / 4 传感器 / 5 历史。
 
 ## 什么时候可以更新金标
 
@@ -23,7 +23,7 @@
 
 ```
 ./build.sh
-for p in 0 1 2 3 4; do
+for p in 0 1 2 3 4 5; do
   ./build/MonitorGent --render-fixture       tests/golden/panel-$p-dark.png  $p
   ./build/MonitorGent --render-fixture-light tests/golden/panel-$p-light.png $p
 done
@@ -33,7 +33,7 @@ done
 
 ## 覆盖范围
 
-十张图锁定了：配色与自适应深浅、字体与字号、圆角与卡片描边、液态玻璃、环/条/波形/徽章、
+十二张图锁定了：配色与自适应深浅、字体与字号、圆角与卡片描边、液态玻璃、环/条/波形/徽章、
 功率分流图、五行容量卡与悬停细则、进程榜行数与列宽、逐点温度行数、系统与适配器信息、
 文案与单位、面板自然高度与裁切边界。改这些地方的代码，金标会立刻报警。
 

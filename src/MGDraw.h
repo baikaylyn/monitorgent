@@ -31,6 +31,12 @@ void MGDrawSegmentedRing(NSRect rect, const double *fractions, NSColor *_Nonnull
 void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
                                   double fixedMax);
 void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color);
+
+/// 历史曲线（「历史」页专用）：
+/// 与上面的迷你趋势图不同——x 轴按整段时间固定等分、不随相位滚动，
+/// NAN 处断线（不压缩 x 轴），适合回看 1 小时 / 24 小时 / 7 天。
+void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
+                               double fixedMax);
 void MGDrawCountryBadge(NSString *code, NSPoint p);
 NSString *MGWatts(double w);
 NSString *MGTemp(double t);

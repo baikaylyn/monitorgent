@@ -5,6 +5,9 @@
 
 #import <Cocoa/Cocoa.h>
 #import "MGTypes.h"
+#import "MGHistory.h"
+#import "MGThrottle.h"
+#import "MGAlerts.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -14,6 +17,7 @@ typedef NS_ENUM(NSInteger, MGPage) {
     MGPageBattery,        // 电池环 / 详情
     MGPageIO,             // 网络 / 磁盘
     MGPageSensors,        // 传感器分组统计 / 系统信息
+    MGPageHistory,        // 历史回看 / 降频 / 告警
     MGPageCount
 };
 
@@ -33,6 +37,21 @@ typedef NS_ENUM(NSInteger, MGPage) {
 @property (nonatomic, copy) NSArray<NSNumber *> *diskWriteHistory;
 
 @property (nonatomic, copy) NSString *refreshText;
+
+/// 「历史」页：已按当前范围查好的曲线，key = MGMetric（NSNumber），value = 等距时间轴上的值（NAN = 缺）
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<NSNumber *> *> *historySeries;
+
+/// 「历史」页：当前选中的时间范围
+@property (nonatomic) MGHistoryRange historyRange;
+
+/// 「历史」页：降频状态（nil = 还没开始判断）
+@property (nonatomic, strong, nullable) MGThrottleState *throttleState;
+
+/// 「历史」页：最近的告警（新→旧）
+@property (nonatomic, copy) NSArray<MGAlertEvent *> *alertEvents;
+
+/// 用户点了范围 chip；宿主据此重新预取数据后回灌 historySeries
+@property (nonatomic, copy, nullable) void (^onHistoryRangeChanged)(MGHistoryRange range);
 
 /// 玻璃风格：YES 让系统毛玻璃透上来，NO 由面板自己铺不透明底
 @property (nonatomic) BOOL glassEnabled;

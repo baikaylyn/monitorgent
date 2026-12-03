@@ -639,6 +639,22 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             return;
         }
     }
+
+    // 「历史」页的时间范围 chip
+    if (_page == MGPageHistory) {
+        for (int i = 0; i < MGHistoryRangeCount; i++) {
+            if (NSPointInRect(p, _rangeRects[i]) && _historyRange != (MGHistoryRange)i) {
+                _historyRange = (MGHistoryRange)i;
+                [_cardRects removeAllObjects];
+                _hoverCardKey = nil;
+                _hoverDetailT = 0;
+                [self setNeedsDisplay:YES];
+                if (self.onHistoryRangeChanged) self.onHistoryRangeChanged(_historyRange);
+                if (self.onLayoutChanged) self.onLayoutChanged();
+                return;
+            }
+        }
+    }
 }
 
 #pragma mark - 布局
@@ -703,7 +719,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             [tp fill];
         }
 
-        NSArray<NSString *> *titles = @[@"概览", @"内存", @"电池", @"I/O", @"传感器"];
+        NSArray<NSString *> *titles = @[@"概览", @"内存", @"电池", @"I/O", @"传感器", @"历史"];
         CGFloat segW = cw / titles.count;
         for (NSUInteger i = 0; i < titles.count; i++) {
             _tabRects[i] = NSMakeRect(x0 + segW * i, y, segW, kMGTabH);
@@ -772,6 +788,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         case MGPageBattery:  y = [self layoutBatteryAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageIO:       y = [self layoutIOAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageSensors:  y = [self layoutSensorsAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
+        case MGPageHistory:  y = [self layoutHistoryAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         default: break;
     }
 

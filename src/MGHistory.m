@@ -1,0 +1,500 @@
+//
+//  MGHistory.m
+//  MonitorGent
+//
+
+#import "MGHistory.h"
+#include <sqlite3.h>
+#include <math.h>
+#include <time.h>
+
+/// 原始 1 分钟样本保留 7 天；再老的直接删（7 天档本身也只需要 7 天）
+static const NSTimeInterval kMGHistoryRetention = 7 * 86400.0;
+/// 落库窗口：60 秒一行
+static const NSTimeInterval kMGHistoryWindow = 60.0;
+
+NSTimeInterval MGHistoryRangeDuration(MGHistoryRange r) {
+    switch (r) {
+        case MGHistoryRange1H:  return 3600.0;
+        case MGHistoryRange24H: return 86400.0;
+        case MGHistoryRange7D:  return 7 * 86400.0;
+        default: return 3600.0;
+    }
+}
+
+NSTimeInterval MGHistoryRangeBucket(MGHistoryRange r) {
+    switch (r) {
+        case MGHistoryRange1H:  return 60.0;
+        case MGHistoryRange24H: return 300.0;
+        case MGHistoryRange7D:  return 1800.0;
+        default: return 60.0;
+    }
+}
+
+NSInteger MGHistoryRangePoints(MGHistoryRange r) {
+    return (NSInteger)(MGHistoryRangeDuration(r) / MGHistoryRangeBucket(r));
+}
+
+NSString *MGHistoryRangeTitle(MGHistoryRange r) {
+    switch (r) {
+        case MGHistoryRange1H:  return @"1 小时";
+        case MGHistoryRange24H: return @"24 小时";
+        case MGHistoryRange7D:  return @"7 天";
+        default: return @"1 小时";
+    }
+}
+
+@implementation MGHistory {
+    sqlite3 *_db;
+    dispatch_queue_t _queue;
+
+    // 主线程累加窗口
+    NSTimeInterval _winStart;
+    double _sum[MGMetricCount];
+    int _count[MGMetricCount];
+
+    // 缓存：range → (metric → 曲线)
+    NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *> *_cache;
+
+    NSString *_path;
+    NSInteger _sampleCount;
+    NSString *_dailyWrittenDay;   // 当天已写过 daily 的日期串（"2026-12-03"），跨天自动失效
+}
+
++ (instancetype)shared {
+    static MGHistory *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:
+                         @"Library/Application Support/MonitorGent"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                  withIntermediateDirectories:YES attributes:nil error:NULL];
+        s = [[MGHistory alloc] initWithDatabasePath:[dir stringByAppendingPathComponent:@"history.db"]];
+        [s open];
+    });
+    return s;
+}
+
+- (instancetype)initWithDatabasePath:(NSString *)path {
+    self = [super init];
+    if (self) {
+        _path = [path copy];
+        _queue = dispatch_queue_create("com.wilkins.monitorgent.history", DISPATCH_QUEUE_SERIAL);
+        _cache = [NSMutableDictionary dictionary];
+        for (int r = 0; r < MGHistoryRangeCount; r++) {
+            _cache[@(r)] = [NSMutableDictionary dictionary];
+        }
+        _winStart = [NSDate timeIntervalSinceReferenceDate];
+    }
+    return self;
+}
+
+- (NSString *)databasePath { return _path; }
+
+#pragma mark - 打开 / 建表
+
+- (BOOL)open {
+    if (_db) return YES;
+
+    NSString *dir = [_path stringByDeletingLastPathComponent];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                             withIntermediateDirectories:YES attributes:nil error:NULL];
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(_path.fileSystemRepresentation, &db,
+                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+                        NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        NSLog(@"[MG] 历史库打开失败：%s", sqlite3_errmsg(db));
+        return NO;
+    }
+    _db = db;
+    sqlite3_busy_timeout(_db, 2000);
+    sqlite3_exec(_db, "PRAGMA journal_mode=WAL;", NULL, NULL, NULL);
+    sqlite3_exec(_db, "PRAGMA synchronous=NORMAL;", NULL, NULL, NULL);
+
+    const char *schema =
+        "CREATE TABLE IF NOT EXISTS samples("
+        "  ts INTEGER NOT NULL,"
+        "  metric TEXT NOT NULL,"
+        "  value REAL NOT NULL"
+        ");"
+        "CREATE INDEX IF NOT EXISTS idx_samples_metric_ts ON samples(metric, ts);"
+        "CREATE TABLE IF NOT EXISTS daily("
+        "  day TEXT NOT NULL,"
+        "  metric TEXT NOT NULL,"
+        "  value REAL NOT NULL,"
+        "  PRIMARY KEY(day, metric)"
+        ");";
+    char *err = NULL;
+    if (sqlite3_exec(_db, schema, NULL, NULL, &err) != SQLITE_OK) {
+        NSLog(@"[MG] 历史库建表失败：%s", err ? err : "?");
+        if (err) sqlite3_free(err);
+        return NO;
+    }
+
+    [self pruneLocked];
+    _sampleCount = [self countLocked];
+    return YES;
+}
+
+/// 7 天前的样本直接删；每天开机打开库时跑一次即可
+- (void)pruneLocked {
+    if (!_db) return;
+    sqlite3_stmt *st = NULL;
+    const char *sql = "DELETE FROM samples WHERE ts < ?";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, (sqlite3_int64)(time(NULL) - (sqlite3_int64)kMGHistoryRetention));
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+    const char *daily = "DELETE FROM daily WHERE day < date('now', '-365 day')";
+    sqlite3_exec(_db, daily, NULL, NULL, NULL);
+}
+
+- (NSInteger)countLocked {
+    if (!_db) return 0;
+    sqlite3_stmt *st = NULL;
+    NSInteger n = 0;
+    if (sqlite3_prepare_v2(_db, "SELECT COUNT(*) FROM samples", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_step(st) == SQLITE_ROW) n = (NSInteger)sqlite3_column_int64(st, 0);
+        sqlite3_finalize(st);
+    }
+    return n;
+}
+
+- (NSInteger)sampleCount {
+    if (![self open]) return 0;
+    __block NSInteger n = 0;
+    dispatch_sync(_queue, ^{
+        n = [self countLocked];
+    });
+    return n;
+}
+
+- (void)startWithInterval:(NSTimeInterval)interval {
+    [self open];
+    _winStart = [NSDate timeIntervalSinceReferenceDate];
+    for (int i = 0; i < MGMetricCount; i++) {
+        _sum[i] = 0;
+        _count[i] = 0;
+    }
+    NSLog(@"[MG] 历史已启用：%@", _path);
+}
+
+#pragma mark - 写入
+
+- (void)recordSnapshot:(MGSnapshot *)s {
+    if (!s || !_db) return;
+
+    for (int i = 0; i < MGMetricCount; i++) {
+        double v = MGMetricValue((MGMetric)i, s);
+        if (isnan(v)) continue;
+        _sum[i] += v;
+        _count[i]++;
+    }
+
+    [self recordDailyBatteryFromSnapshot:s];
+
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - _winStart < kMGHistoryWindow) return;
+
+    // 到点：把窗口均值打包，异步写库
+    NSMutableDictionary<NSString *, NSNumber *> *rows = [NSMutableDictionary dictionary];
+    for (int i = 0; i < MGMetricCount; i++) {
+        if (_count[i] > 0) rows[MGMetricKey((MGMetric)i)] = @(_sum[i] / _count[i]);
+        _sum[i] = 0;
+        _count[i] = 0;
+    }
+    _winStart = now;
+    if (rows.count == 0) return;
+
+    time_t ts = time(NULL);
+    dispatch_async(_queue, ^{
+        [self insertRowsLocked:rows ts:ts];
+        [self invalidateCacheLocked];
+    });
+}
+
+- (void)flush {
+    if (!_db) return;
+    NSMutableDictionary<NSString *, NSNumber *> *rows = [NSMutableDictionary dictionary];
+    for (int i = 0; i < MGMetricCount; i++) {
+        if (_count[i] > 0) rows[MGMetricKey((MGMetric)i)] = @(_sum[i] / _count[i]);
+        _sum[i] = 0;
+        _count[i] = 0;
+    }
+    _winStart = [NSDate timeIntervalSinceReferenceDate];
+    if (rows.count == 0) return;
+
+    time_t ts = time(NULL);
+    dispatch_async(_queue, ^{
+        [self insertRowsLocked:rows ts:ts];
+        [self invalidateCacheLocked];
+    });
+}
+
+- (void)insertRowsLocked:(NSDictionary<NSString *, NSNumber *> *)rows ts:(time_t)ts {
+    if (!_db) return;
+    sqlite3_exec(_db, "BEGIN;", NULL, NULL, NULL);
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(_db, "INSERT INTO samples(ts, metric, value) VALUES(?,?,?)",
+                           -1, &st, NULL) == SQLITE_OK) {
+        [rows enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSNumber *v, BOOL *stop) {
+            sqlite3_reset(st);
+            sqlite3_bind_int64(st, 1, (sqlite3_int64)ts);
+            sqlite3_bind_text(st, 2, key.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_double(st, 3, v.doubleValue);
+            sqlite3_step(st);
+        }];
+        sqlite3_finalize(st);
+    }
+    sqlite3_exec(_db, "COMMIT;", NULL, NULL, NULL);
+    _sampleCount = [self countLocked];
+}
+
+/// 缓存失效：下一次 prefetch 会重新查库
+- (void)invalidateCacheLocked {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (NSNumber *r in self->_cache) {
+            [self->_cache[r] removeAllObjects];
+        }
+    });
+}
+
+#pragma mark - 查询
+
+- (void)prefetchRange:(MGHistoryRange)range completion:(void (^)(void))completion {
+    if (![self open]) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), completion);
+        return;
+    }
+    NSTimeInterval bucket = MGHistoryRangeBucket(range);
+    NSInteger points = MGHistoryRangePoints(range);
+    time_t to = time(NULL);
+    time_t from = to - (time_t)MGHistoryRangeDuration(range);
+
+    dispatch_async(_queue, ^{
+        NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *out = [NSMutableDictionary dictionary];
+        for (int i = 0; i < MGMetricCount; i++) {
+            NSArray *series = [self queryLocked:MGMetricKey((MGMetric)i)
+                                          from:from to:to bucket:bucket points:points];
+            out[@(i)] = series;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_cache[@(range)] = [out mutableCopy];
+            if (completion) completion();
+        });
+    });
+}
+
+/// 按 bucket 聚合；没有数据的桶填 NAN，曲线在那儿断开而不是被拉平
+- (NSArray<NSNumber *> *)queryLocked:(NSString *)metric
+                                from:(time_t)from to:(time_t)to
+                              bucket:(NSTimeInterval)bucket points:(NSInteger)points {
+    if (!_db || !metric.length) return @[];
+
+    NSMutableDictionary<NSNumber *, NSNumber *> *buckets = [NSMutableDictionary dictionary];
+    sqlite3_stmt *st = NULL;
+    const char *sql =
+        "SELECT (ts / ?1) * ?1 AS b, AVG(value) FROM samples "
+        "WHERE metric = ?2 AND ts >= ?3 AND ts <= ?4 GROUP BY b ORDER BY b";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) != SQLITE_OK) return @[];
+    sqlite3_bind_int64(st, 1, (sqlite3_int64)MAX(1.0, bucket));
+    sqlite3_bind_text(st, 2, metric.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, (sqlite3_int64)from);
+    sqlite3_bind_int64(st, 4, (sqlite3_int64)to);
+
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        sqlite3_int64 b = sqlite3_column_int64(st, 0);
+        double v = sqlite3_column_double(st, 1);
+        buckets[@((long long)b)] = @(v);
+    }
+    sqlite3_finalize(st);
+
+    // 补成等距时间轴：从 from 开始按 bucket 走，缺的填 NAN
+    NSMutableArray<NSNumber *> *series = [NSMutableArray arrayWithCapacity:(NSUInteger)points];
+    time_t aligned = from - ((time_t)bucket ? (from % (time_t)bucket) : 0);
+    for (NSInteger i = 0; i < points; i++) {
+        time_t t = aligned + (time_t)bucket * i;
+        NSNumber *v = buckets[@((long long)t)];
+        [series addObject:v ?: @(NAN)];
+    }
+    return series;
+}
+
+- (NSArray<NSNumber *> *)cachedSeriesForMetric:(MGMetric)m range:(MGHistoryRange)r {
+    NSMutableDictionary *d = _cache[@(r)];
+    NSArray *a = d[@(m)];
+    return a ?: @[];
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)summaryForMetric:(MGMetric)m range:(MGHistoryRange)r {
+    NSArray<NSNumber *> *series = [self cachedSeriesForMetric:m range:r];
+    double mn = NAN, mx = NAN, sum = 0;
+    int n = 0;
+    for (NSNumber *num in series) {
+        double v = num.doubleValue;
+        if (isnan(v)) continue;
+        if (isnan(mn) || v < mn) mn = v;
+        if (isnan(mx) || v > mx) mx = v;
+        sum += v;
+        n++;
+    }
+    return @{
+        @"min": @(mn),
+        @"avg": @(n ? sum / n : NAN),
+        @"max": @(mx),
+        @"count": @(n),
+    };
+}
+
+#pragma mark - 每日电池记录
+
+- (void)recordDailyBatteryFromSnapshot:(MGSnapshot *)s {
+    // 无电池机型直接跳过
+    if (s.battery.percent < 0) return;
+
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [df stringFromDate:[NSDate date]];
+    if ([day isEqualToString:(_dailyWrittenDay ?: @"")]) return;
+    _dailyWrittenDay = day;
+
+    NSMutableDictionary<NSString *, NSNumber *> *rows = [NSMutableDictionary dictionary];
+    if (s.battery.healthPercent > 0) rows[@"batteryhealth"] = @(s.battery.healthPercent);
+    if (s.battery.cycleCount > 0) rows[@"cyclecount"] = @(s.battery.cycleCount);
+    if (s.battery.rawMaxCapacity > 0) rows[@"rawmax"] = @(s.battery.rawMaxCapacity);
+    if (rows.count == 0) return;
+
+    dispatch_async(_queue, ^{
+        if (!self->_db) return;
+        sqlite3_stmt *st = NULL;
+        const char *sql = "INSERT OR REPLACE INTO daily(day, metric, value) VALUES(?,?,?)";
+        if (sqlite3_prepare_v2(self->_db, sql, -1, &st, NULL) != SQLITE_OK) return;
+        [rows enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSNumber *v, BOOL *stop) {
+            sqlite3_reset(st);
+            sqlite3_bind_text(st, 1, day.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, k.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_double(st, 3, v.doubleValue);
+            sqlite3_step(st);
+        }];
+        sqlite3_finalize(st);
+    });
+}
+
+#pragma mark - 清理
+
+- (NSString *)debugSummary {
+    if (![self open]) return @"打不开历史库";
+    __block NSInteger count = 0;
+    __block time_t oldest = 0, newest = 0;
+    dispatch_sync(_queue, ^{
+        if (!self->_db) return;
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(self->_db, "SELECT COUNT(*), MIN(ts), MAX(ts) FROM samples",
+                               -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                count = (NSInteger)sqlite3_column_int64(st, 0);
+                oldest = (time_t)sqlite3_column_int64(st, 1);
+                newest = (time_t)sqlite3_column_int64(st, 2);
+            }
+            sqlite3_finalize(st);
+        }
+    });
+    if (count == 0) return [NSString stringWithFormat:@"库=%@  暂无样本", self.databasePath];
+
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"MM-dd HH:mm";
+    NSString *a = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:oldest]];
+    NSString *b = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:newest]];
+    return [NSString stringWithFormat:@"库=%@  样本 %ld 行  %@ → %@",
+            self.databasePath, (long)count, a, b];
+}
+
+- (void)clearAll {
+    if (![self open]) return;
+    dispatch_sync(_queue, ^{
+        sqlite3_exec(self->_db, "DELETE FROM samples;", NULL, NULL, NULL);
+        sqlite3_exec(self->_db, "DELETE FROM daily;", NULL, NULL, NULL);
+        sqlite3_exec(self->_db, "VACUUM;", NULL, NULL, NULL);
+        self->_sampleCount = 0;
+    });
+    [_cache removeAllObjects];
+    for (int r = 0; r < MGHistoryRangeCount; r++) _cache[@(r)] = [NSMutableDictionary dictionary];
+    NSLog(@"[MG] 历史已清空");
+}
+
+#pragma mark - 自检
+
++ (BOOL)runSelfTest {
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                     [NSString stringWithFormat:@"mg-history-%d.db", getpid()]];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+
+    MGHistory *h = [[MGHistory alloc] initWithDatabasePath:tmp];
+    if (![h open]) {
+        printf("历史自检: ✗ 打不开库\n");
+        return NO;
+    }
+
+    // 直接灌 180 分钟的确定性样本（power = 10 + i/10）
+    time_t now = time(NULL);
+    BOOL ok = YES;
+    for (int i = 0; i < 180; i++) {
+        NSDictionary *row = @{@"power": @(10.0 + i / 10.0)};
+        [h insertRowsLocked:row ts:now - 60 * (180 - i)];
+    }
+
+    __block NSArray<NSNumber *> *series = nil;
+    dispatch_sync(h->_queue, ^{
+        series = [h queryLocked:@"power" from:now - 3600 to:now
+                         bucket:60 points:MGHistoryRangePoints(MGHistoryRange1H)];
+    });
+
+    NSInteger real = 0;
+    double sum = 0;
+    for (NSNumber *n in series) {
+        if (!isnan(n.doubleValue)) { real++; sum += n.doubleValue; }
+    }
+    NSLog(@"[MG] 历史自检：%ld 点中有效 %ld 点，均值 %.2f",
+          (long)series.count, (long)real, real ? sum / real : 0);
+
+    if (series.count != MGHistoryRangePoints(MGHistoryRange1H)) {
+        printf("历史自检: ✗ 点数不对（%ld）\n", (long)series.count);
+        ok = NO;
+    }
+    // 1 小时 = 60 个 1 分钟桶，灌的是连续 180 分钟数据，这一档应当桶桶有值
+    if (real < 55) {
+        printf("历史自检: ✗ 1 小时档有效点太少（%ld/60）\n", (long)real);
+        ok = NO;
+    }
+
+    // 24 小时档：288 个 5 分钟桶，只有最近 180 分钟有数据，所以只核对点数与断线
+    __block NSArray<NSNumber *> *day = nil;
+    dispatch_sync(h->_queue, ^{
+        day = [h queryLocked:@"power" from:now - 86400 to:now
+                      bucket:300 points:MGHistoryRangePoints(MGHistoryRange24H)];
+    });
+    NSInteger dayReal = 0;
+    for (NSNumber *n in day) if (!isnan(n.doubleValue)) dayReal++;
+    if (day.count != MGHistoryRangePoints(MGHistoryRange24H)) {
+        printf("历史自检: ✗ 24 小时档点数不对（%ld）\n", (long)day.count);
+        ok = NO;
+    }
+    if (dayReal < 30 || dayReal >= day.count) {
+        printf("历史自检: ✗ 24 小时档应当「部分有值」（%ld/%ld）\n", (long)dayReal, (long)day.count);
+        ok = NO;
+    }
+    if ([h sampleCount] != 180) {
+        printf("历史自检: ✗ 样本数不对（%ld）\n", (long)[h sampleCount]);
+        ok = NO;
+    }
+
+    printf("历史自检: %s  库=%s  样本=%ld\n", ok ? "✓ 通过" : "✗ 失败",
+           tmp.lastPathComponent.UTF8String, (long)[h sampleCount]);
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+    return ok;
+}
+
+@end

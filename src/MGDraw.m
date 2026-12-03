@@ -485,6 +485,131 @@ void MGDrawSparkline(NSArray<NSNumber *> *values, NSRect rect, NSColor *color) {
     MGDrawSparklineScaled(values, rect, color, 0);
 }
 
+void MGDrawHistoryCurve(NSArray<NSNumber *> *values, NSRect rect, NSColor *color,
+                        double fixedMax) {
+    if (rect.size.width < 20 || rect.size.height < 10) return;
+
+    // 网格：1/4、1/2、3/4 三条淡线，给读数一个参照
+    for (int i = 1; i <= 3; i++) {
+        CGFloat gy = NSMinY(rect) + rect.size.height * i / 4.0;
+        NSBezierPath *g = [NSBezierPath bezierPath];
+        [g moveToPoint:NSMakePoint(NSMinX(rect), gy)];
+        [g lineToPoint:NSMakePoint(NSMaxX(rect), gy)];
+        [MGTrackFill() setStroke];
+        g.lineWidth = 1;
+        [g stroke];
+    }
+
+    NSUInteger n = values.count;
+    if (n < 2) {
+        MGDrawText(@"暂无历史", rect, 9.5, MGTertiary(),
+                   NSFontWeightRegular, NSTextAlignmentCenter, NO);
+        return;
+    }
+
+    NSInteger validAll = 0;
+    for (NSNumber *num in values) if (!isnan(num.doubleValue)) validAll++;
+    if (validAll < 2) {
+        MGDrawText(validAll == 0 ? @"暂无历史" : @"采集趋势中…", rect, 9.5, MGTertiary(),
+                   NSFontWeightRegular, NSTextAlignmentCenter, NO);
+        return;
+    }
+
+    double minV = 0, maxV = 0;
+    if (fixedMax > 0) {
+        minV = 0;
+        maxV = fixedMax;
+    } else {
+        NSInteger valid = 0;
+        for (NSNumber *num in values) {
+            double v = num.doubleValue;
+            if (isnan(v)) continue;
+            valid++;
+            if (valid == 1) { minV = maxV = v; continue; }
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+        }
+        // 走到这里 valid 至少是 2（上面已统一挡掉更少的情况）
+        if (maxV - minV < 0.01) { maxV += 0.5; minV -= 0.5; }
+        double pad = (maxV - minV) * 0.15;
+        minV -= pad;
+        maxV += pad;
+        if (minV < 0) minV = 0;
+    }
+
+    CGFloat stepX = rect.size.width / (CGFloat)(n - 1);
+    double span = maxV - minV;
+    if (span <= 0) span = 1;
+
+    [NSGraphicsContext saveGraphicsState];
+    [[NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0, -1)] addClip];
+
+    // 逐段画：遇到 NAN 就收笔，下一段另起，缺数据留空洞而不是拉一条直线过去
+    NSUInteger i = 0;
+    NSPoint lastValid = NSZeroPoint;
+    BOOL hasLastValid = NO;
+
+    while (i < n) {
+        while (i < n && isnan(values[i].doubleValue)) i++;
+        if (i >= n) break;
+
+        NSUInteger start = i;
+        NSUInteger end = i;
+        while (end + 1 < n && !isnan(values[end + 1].doubleValue)) end++;
+
+        NSUInteger count = end - start + 1;
+        if (count >= 2) {
+            NSPoint *pts = malloc(sizeof(NSPoint) * count);
+            for (NSUInteger k = 0; k < count; k++) {
+                double v = values[start + k].doubleValue;
+                if (v < minV) v = minV;
+                if (v > maxV) v = maxV;
+                CGFloat yy = NSMaxY(rect) - (CGFloat)((v - minV) / span) * rect.size.height;
+                pts[k] = NSMakePoint(NSMinX(rect) + stepX * (CGFloat)(start + k), yy);
+            }
+
+            NSBezierPath *area = [NSBezierPath bezierPath];
+            [area moveToPoint:NSMakePoint(pts[0].x, NSMaxY(rect))];
+            [area lineToPoint:pts[0]];
+            NSBezierPath *line = [NSBezierPath bezierPath];
+            [line moveToPoint:pts[0]];
+            for (NSUInteger k = 1; k < count; k++) {
+                NSPoint mid = NSMakePoint((pts[k - 1].x + pts[k].x) / 2,
+                                          (pts[k - 1].y + pts[k].y) / 2);
+                [line curveToPoint:mid controlPoint1:pts[k - 1] controlPoint2:pts[k - 1]];
+                [area curveToPoint:mid controlPoint1:pts[k - 1] controlPoint2:pts[k - 1]];
+            }
+            [line lineToPoint:pts[count - 1]];
+            [area lineToPoint:pts[count - 1]];
+            [area lineToPoint:NSMakePoint(pts[count - 1].x, NSMaxY(rect))];
+            [area closePath];
+
+            NSGradient *gradient = MGGradient(color, @[[color colorWithAlphaComponent:0.24],
+                                                      [color colorWithAlphaComponent:0.01]], 1);
+            [gradient drawInBezierPath:area angle:-90];
+
+            [color setStroke];
+            line.lineWidth = 1.6;
+            line.lineJoinStyle = NSLineJoinStyleRound;
+            line.lineCapStyle = NSLineCapStyleRound;
+            [line stroke];
+
+            lastValid = pts[count - 1];
+            hasLastValid = YES;
+            free(pts);
+        }
+
+        i = end + 1;
+    }
+
+    // 末端亮点只落在最新的有效样本上；结尾是空洞时不画，避免误导「最后一个点在这里」
+    if (hasLastValid && !isnan(values[n - 1].doubleValue)) {
+        MGDrawDot(NSMakePoint(NSMinX(rect) + rect.size.width, lastValid.y), 2.4, color);
+    }
+
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 /// 国家码徽章：emoji 国旗在离屏渲染里会落成方框，改用两字母胶囊，任何环境都可读
 void MGDrawCountryBadge(NSString *code, NSPoint p) {
     if (code.length != 2) return;

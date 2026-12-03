@@ -45,6 +45,13 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 **传感器**
 - CPU-P / CPU-E / GPU / 电池 / SSD / 内存 / 无线温度，显示最低–最高–均值
 
+**历史**
+- 本机 SQLite 落盘（`~/Library/Application Support/MonitorGent/history.db`），保留 7 天
+- 1 小时 / 24 小时 / 7 天三档回看：整机功率、CPU 温度、内存占用、网络下行
+- 降频判断：负载 > 45% 且 P 核频率低于峰值 88% 且温度 ≥ 88°C 才判定，带迟滞与当日累计
+- 阈值告警 8 条（CPU / 温度 / 内存压力 / 磁盘 / 电量 / 适配器功率 / 公网 IP / 丢包），
+  记录常开、系统通知可在右键「历史与告警」里单独开
+
 **其他**
 - 面板高度按屏幕可见区收敛，内容超高时面板内滚动，页签不会被挤出屏幕
 - 开机自启（`SMAppService`，失败自动回退 LaunchAgent）；无 Dock 图标
@@ -58,6 +65,10 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 | 电池 | 传感器 |
 |---|---|
 | ![电池](screenshots/panel-battery.png) | ![传感器](screenshots/panel-sensors.png) |
+
+| 历史 |
+|---|
+| ![历史](screenshots/panel-history.png) |
 
 | 菜单栏 | 功率分流 |
 |---|---|
@@ -75,7 +86,9 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build.sh                  # 编译 MonitorGent.app
 ./make-dmg.sh               # 打包 build/MonitorGent-<版本>.dmg
 ./build/MonitorGent --selftest
-./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器）
+./build/MonitorGent --render-panel out.png 0   # 离屏渲染某一页（0 概览 1 内存 2 电池 3 I/O 4 传感器 5 历史）
+./build/MonitorGent --history-selftest        # 历史库 / 降频 / 告警三条链路自检
+./build/MonitorGent --history-dump            # 看真实历史库里有多少样本
 ```
 
 当前版本 **0.9.7（build 21）**，Bundle ID `com.wilkins.monitorgent`。

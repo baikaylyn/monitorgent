@@ -39,6 +39,10 @@ NS_ASSUME_NONNULL_BEGIN
     NSString *_hoverCardKey;
     CGFloat _hoverDetailT;      // 详情行的淡入进度 0→1（只影响透明度，不参与布局）
 
+    // 「历史」页的时间范围 chip（每帧登记，mouseDown 命中用）
+    MGHistoryRange _historyRange;
+    NSRect _rangeRects[MGHistoryRangeCount];
+
     // 连续动效
     CGFloat _scrollPhase;      // 趋势图滚动
     CGFloat _pillX, _pillV;    // 页签指示器弹簧
@@ -78,6 +82,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (CGFloat)layoutIOAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                     s:(MGSnapshot *)s draw:(BOOL)draw;
 - (CGFloat)layoutSensorsAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
+                         s:(MGSnapshot *)s draw:(BOOL)draw;
+- (CGFloat)layoutHistoryAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                          s:(MGSnapshot *)s draw:(BOOL)draw;
 
 @end

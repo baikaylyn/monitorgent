@@ -25,6 +25,8 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--selftest") == 0) return MGMainSelfTest();
             if (strcmp(argv[i], "--battery-probe") == 0) { MGPrintBatteryProbe(); return 0; }
             if (strcmp(argv[i], "--hover-selftest") == 0) return MGMainHoverTest();
+            if (strcmp(argv[i], "--history-selftest") == 0) return MGMainHistorySelfTest();
+            if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
             if ((strcmp(argv[i], "--render-fixture") == 0 ||
                  strcmp(argv[i], "--render-fixture-light") == 0) && i + 1 < argc) {
                 BOOL dark = (strcmp(argv[i], "--render-fixture") == 0);

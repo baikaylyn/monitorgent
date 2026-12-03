@@ -73,6 +73,13 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     NSMutableArray<NSNumber *> *_diskWriteHistory;
     NSMutableDictionary<NSNumber *, NSImage *> *_iconCache;
 
+    // 新三条链路：历史落盘 / 降频判断 / 阈值告警
+    MGHistory *_history;
+    MGThrottle *_throttle;
+    MGAlerts *_alerts;
+    BOOL _historyFetching;
+    NSTimeInterval _historyFetchedAt;
+
     MGStatusMode _mode;
     MGStatusExtra _extra;
     NSTimeInterval _interval;
@@ -134,6 +141,24 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
     [self applyAppearanceAndStyle];
 
+    // 历史 / 降频 / 告警共用同一帧快照：先建好，首帧采样时一起喂。
+    // 历史库第一次打开会建目录 + 建表，放在这里只做一次。
+    _history = [MGHistory shared];
+    [_history startWithInterval:_interval];
+    _historyFetchedAt = 0;
+    _throttle = [[MGThrottle alloc] init];
+
+    __weak typeof(self) weakSelfInit = self;
+    _alerts = [[MGAlerts alloc] init];
+    _alerts.onEvent = ^(MGAlertEvent *event) {
+        __strong typeof(weakSelfInit) self = weakSelfInit;
+        if (!self) return;
+        self->_panelView.alertEvents = [self->_alerts recentEvents];
+        if (self->_popover.isShown && self->_panelView.page == MGPageHistory) {
+            [self resizePanelToFit];
+        }
+    };
+
     _sampler = [[MGSampler alloc] init];
     _sampler.delegate = self;
     _sampler.interval = _interval;
@@ -161,6 +186,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
 - (void)applicationWillTerminate:(NSNotification *)note {
     [_sampler stop];
+    [_history flush];   // 把最后一个不满 60 秒的窗口落盘，别丢掉退出前的数据
 }
 
 #pragma mark - 菜单栏
@@ -250,7 +276,17 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.onLayoutChanged = ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
+        if (self->_panelView.page == MGPageHistory) [self prefetchHistoryIfNeeded];
         [self resizePanelToFit];
+    };
+
+    // 「历史」页切范围：立即按新范围重查，不用等下一次定时刷新
+    _panelView.onHistoryRangeChanged = ^(MGHistoryRange range) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self->_historyFetching = NO;
+        self->_historyFetchedAt = 0;
+        [self prefetchHistoryIfNeeded];
     };
 }
 
@@ -260,6 +296,7 @@ static const CGFloat kMGStatusIconSize = 16;
         return;
     }
     // 打开瞬间先用缓存刷新一次，并把尺寸算准，否则首帧会被旧的 contentSize 裁掉底部
+    _historyFetchedAt = 0;
     [self samplerDidUpdate:[_sampler sampleOnce]];
     [self resizePanelToFit];
 
@@ -349,6 +386,11 @@ static const CGFloat kMGStatusIconSize = 16;
 - (void)samplerDidUpdate:(MGSnapshot *)snapshot {
     _lastSnapshot = snapshot;
 
+    // 三条新链路都只吃这一帧，顺序无所谓但必须每帧都喂
+    [_history recordSnapshot:snapshot];
+    [_throttle observeSnapshot:snapshot];
+    [_alerts evaluateSnapshot:snapshot];
+
     // 趋势数据：缺值不补点，避免曲线被拉平
     if (!isnan(snapshot.power.wallW)) {
         [_powerHistory addObject:@(snapshot.power.wallW)];
@@ -393,8 +435,46 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.diskWriteHistory = _diskWriteHistory;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
+    _panelView.throttleState = [_throttle state];
+    _panelView.alertEvents = [_alerts recentEvents];
 
-    if (_popover.isShown) [self resizePanelToFit];
+    if (_popover.isShown) {
+        if (_panelView.page == MGPageHistory) [self prefetchHistoryIfNeeded];
+        [self resizePanelToFit];
+    }
+}
+
+#pragma mark - 历史页数据
+
+/// 历史查询是异步的：面板只读缓存，这里负责「缓存该有什么」。
+/// 15 秒节流，避免 0.5 秒一帧把 SQLite 打满。
+- (void)prefetchHistoryIfNeeded {
+    if (!_history || _historyFetching) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (_historyFetchedAt > 0 && now - _historyFetchedAt < 15.0) {
+        [self applyHistorySeriesForRange:_panelView.historyRange];
+        return;
+    }
+    _historyFetchedAt = now;
+    _historyFetching = YES;
+
+    MGHistoryRange range = _panelView.historyRange;
+    __weak typeof(self) weakSelf = self;
+    [_history prefetchRange:range completion:^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self->_historyFetching = NO;
+        [self applyHistorySeriesForRange:self->_panelView.historyRange];
+    }];
+}
+
+- (void)applyHistorySeriesForRange:(MGHistoryRange)range {
+    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *series = [NSMutableDictionary dictionary];
+    for (int i = 0; i < MGMetricCount; i++) {
+        NSArray<NSNumber *> *values = [_history cachedSeriesForMetric:(MGMetric)i range:range];
+        if (values.count) series[@(i)] = values;
+    }
+    _panelView.historySeries = series;
 }
 
 /// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
@@ -636,6 +716,49 @@ static const CGFloat kMGStatusIconSize = 16;
     styleRoot.submenu = styleMenu;
     [menu addItem:styleRoot];
 
+    // 历史与告警
+    NSMenuItem *histRoot = [[NSMenuItem alloc] initWithTitle:@"历史与告警" action:nil keyEquivalent:@""];
+    NSMenu *histMenu = [[NSMenu alloc] init];
+
+    NSMenuItem *openHist = [[NSMenuItem alloc] initWithTitle:@"打开「历史」页"
+                                                      action:@selector(openHistoryPage:)
+                                               keyEquivalent:@""];
+    openHist.target = self;
+    [histMenu addItem:openHist];
+
+    [histMenu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *alertRecord = [[NSMenuItem alloc] initWithTitle:@"记录告警"
+                                                         action:@selector(toggleAlertRecord:)
+                                                  keyEquivalent:@""];
+    alertRecord.target = self;
+    alertRecord.state = _alerts.recordEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    alertRecord.toolTip = @"关掉后不再记录也不再弹通知，等于整体静音。";
+    [histMenu addItem:alertRecord];
+
+    NSMenuItem *alertNotify = [[NSMenuItem alloc] initWithTitle:@"系统通知"
+                                                         action:@selector(toggleAlertNotify:)
+                                                  keyEquivalent:@""];
+    alertNotify.target = self;
+    alertNotify.state = _alerts.notifyEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    alertNotify.toolTip = @"首次开启会请求通知权限；即使关掉，告警仍会记录在「历史」页。";
+    [histMenu addItem:alertNotify];
+
+    NSMenuItem *alertTest = [[NSMenuItem alloc] initWithTitle:@"发送测试通知"
+                                                       action:@selector(sendTestNotification:)
+                                                keyEquivalent:@""];
+    alertTest.target = self;
+    [histMenu addItem:alertTest];
+
+    NSMenuItem *alertClear = [[NSMenuItem alloc] initWithTitle:@"清空告警记录"
+                                                        action:@selector(clearAlertEvents:)
+                                                 keyEquivalent:@""];
+    alertClear.target = self;
+    [histMenu addItem:alertClear];
+
+    histRoot.submenu = histMenu;
+    [menu addItem:histRoot];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *autostart = [[NSMenuItem alloc] initWithTitle:@"开机自启"
@@ -707,6 +830,35 @@ static const CGFloat kMGStatusIconSize = 16;
     _sampler.interval = _interval;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
+}
+
+- (void)openHistoryPage:(id)sender {
+    _panelView.page = MGPageHistory;
+    _historyFetchedAt = 0;
+    if (!_popover.isShown) {
+        [self togglePopover];
+    } else {
+        [self prefetchHistoryIfNeeded];
+        [self resizePanelToFit];
+    }
+}
+
+- (void)toggleAlertRecord:(NSMenuItem *)sender {
+    _alerts.recordEnabled = !_alerts.recordEnabled;
+}
+
+- (void)toggleAlertNotify:(NSMenuItem *)sender {
+    _alerts.notifyEnabled = !_alerts.notifyEnabled;
+}
+
+- (void)sendTestNotification:(id)sender {
+    [_alerts sendTestNotification];
+}
+
+- (void)clearAlertEvents:(id)sender {
+    [_alerts clearEvents];
+    _panelView.alertEvents = @[];
+    if (_popover.isShown) [self resizePanelToFit];
 }
 
 - (void)revealInFinder:(id)sender {

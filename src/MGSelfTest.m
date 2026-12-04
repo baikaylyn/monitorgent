@@ -435,6 +435,8 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         // 离屏核对曲线读数：MG_RENDER_HOVER=0 表示把鼠标摆到第 0 张曲线卡上
         const char *hoverSlot = getenv("MG_RENDER_HOVER");
         if (hoverSlot && *hoverSlot) [panel hoverFixtureChartInSlot:atoi(hoverSlot)];
+        const char *hoverHeat = getenv("MG_RENDER_HEAT");
+        if (hoverHeat && *hoverHeat) [panel hoverFixtureHeatBar:atoi(hoverHeat)];
 
         // 容器负责模拟 popover 的底色，方便看深浅两种外观
         // 离屏视图既不在窗口里、又没被 display，cacheDisplay 不会触发 drawRect。
@@ -535,6 +537,27 @@ int MGMainHistoryDump(void) {
             printf("%s\n", line.UTF8String);
         } else {
             printf("7 天档时间轴：空（预取未完成）\n");
+        }
+
+        // 再验「本周最热的一刻」：柱子标题行现在报的就是这两个值
+        __block BOOL boardDone = NO;
+        [h prefetchDailyBoardWithCompletion:^{ boardDone = YES; }];
+        NSDate *boardLimit = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        while (!boardDone && [boardLimit timeIntervalSinceNow] > 0) {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+        NSDictionary<NSString *, id> *board = [h cachedDailyBoard] ?: @{};
+        if (board[@"tempPeakTs"]) {
+            NSDateFormatter *pf = [[NSDateFormatter alloc] init];
+            pf.dateFormat = @"MM-dd HH:mm";
+            NSString *line = [NSString stringWithFormat:@"近 7 天峰值 %@ · %.1f°C",
+                              [pf stringFromDate:[NSDate dateWithTimeIntervalSince1970:
+                                                  [board[@"tempPeakTs"] doubleValue]]],
+                              [board[@"tempPeakValue"] doubleValue]];
+            printf("%s\n", line.UTF8String);
+        } else {
+            printf("近 7 天峰值：无数据\n");
         }
         return 0;
     }

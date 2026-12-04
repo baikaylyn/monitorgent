@@ -731,6 +731,16 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
         board[@"health"] = [self dailySeriesLocked:@"batteryhealth" days:30] ?: @[];
         NSNumber *cycle = [self latestDailyLocked:@"cyclecount"];
         NSNumber *rawMax = [self latestDailyLocked:@"rawmax"];
+        // 「本周最热的一刻」：峰值发生在哪一刻，比只报一个数字更有信息量
+        // 与「近 7 天」柱子的窗口对齐：今天往前第 6 天的 00:00 起，
+        // 不能用「now - 7×86400」，否则第一根柱子前半天的峰值会被排除，标题与柱子对不上
+        NSDate *midnight = [[NSCalendar currentCalendar] startOfDayForDate:[NSDate date]];
+        time_t winFrom = (time_t)[midnight timeIntervalSince1970] - 6 * 86400;
+        NSArray<NSNumber *> *peak = [self peakSampleLocked:MGMetricKey(MGMetricCPUTemp) from:winFrom];
+        if (peak.count == 2) {
+            board[@"tempPeakTs"] = peak[0];
+            board[@"tempPeakValue"] = peak[1];
+        }
         if (cycle) board[@"cycle"] = cycle;
         if (rawMax) board[@"rawMax"] = rawMax;
 
@@ -739,6 +749,23 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
             if (completion) completion();
         });
     });
+}
+
+/// 某指标自 from 起的单点峰值（返回 @[ts, value]；没数据返回空数组）
+- (NSArray<NSNumber *> *)peakSampleLocked:(NSString *)metric from:(time_t)from {
+    if (!_db || !metric.length) return @[];
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT ts, value FROM samples WHERE metric = ?1 AND ts >= ?2 "
+                      "ORDER BY value DESC LIMIT 1";
+    if (sqlite3_prepare_v2(_db, sql, -1, &st, NULL) != SQLITE_OK) return @[];
+    sqlite3_bind_text(st, 1, metric.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 2, (sqlite3_int64)from);
+    NSArray<NSNumber *> *out = @[];
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        out = @[@((double)sqlite3_column_int64(st, 0)), @(sqlite3_column_double(st, 1))];
+    }
+    sqlite3_finalize(st);
+    return out;
 }
 
 - (NSDictionary<NSString *, id> *)cachedDailyBoard {

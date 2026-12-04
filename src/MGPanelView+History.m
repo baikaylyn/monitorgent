@@ -637,6 +637,11 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
             if (draw) MGDrawCard(rect);
             [self registerCard:@"hist.weekly" rect:rect tint:MGAccentWarm()];
 
+            // 七根柱子的几何与是否绘制无关，两遍布局都记下来（离屏核对 hover 要它）
+            _heatBarsRect = NSMakeRect(leftX + kMGCardPad, y + kMGCardPad + 15,
+                                       cardW - kMGCardPad * 2, 30);
+            _heatCellW = (_heatBarsRect.size.width - 3 * 6) / 7.0;
+
             if (draw) {
                 CGFloat inner = cardW - kMGCardPad * 2;
                 CGFloat cy = y + kMGCardPad;
@@ -654,14 +659,67 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                     if (isnan(n.doubleValue)) continue;
                     if (isnan(peak) || n.doubleValue > peak) peak = n.doubleValue;
                 }
-                MGDrawText(MGHas(peak) ? [NSString stringWithFormat:@"最高 %.0f°C", peak]
-                                       : @"—", NSMakeRect(leftX + cardW - kMGCardPad - 90, cy, 90, 14),
-                           9, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
-                cy += 15;
 
+                // 柱子几何先算出来：标题行要按「鼠标停在哪根柱子上」换读数
                 const CGFloat barH = 30;
                 const CGFloat gapX = 3;
-                CGFloat cellW = (inner - gapX * 6) / 7.0;
+                CGFloat cellW = _heatCellW;
+                NSRect barsRect = _heatBarsRect;
+
+                int heatHover = -1;
+                if (_hasMouse && NSPointInRect(_mousePoint, barsRect)) {
+                    heatHover = (int)floor((_mousePoint.x - NSMinX(barsRect)) / (cellW + gapX));
+                    if (heatHover < 0) heatHover = 0;
+                    if (heatHover > 6) heatHover = 6;
+                }
+
+                // 标题行右侧：停在某根柱子上就报那天的日期与最高温；
+                // 平时报「本周最热的一刻」——峰值发生在哪个时刻，比光给个数字有用
+                NSString *headText = nil;
+                NSColor *headColor = tertiary;
+                if (heatHover >= 0) {
+                    NSDate *day = [[NSCalendar currentCalendar]
+                                   dateByAddingUnit:NSCalendarUnitDay value:(heatHover - 6)
+                                   toDate:[NSDate date] options:0];
+                    NSInteger wd = [[NSCalendar currentCalendar]
+                                    component:NSCalendarUnitWeekday fromDate:day ?: [NSDate date]];
+                    NSString *wdName = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"][(wd - 1) % 7];
+                    double v = (heatHover < (int)temps.count) ? temps[heatHover].doubleValue : NAN;
+                    // 这一行只有 96pt，日期用 MM-dd（yyyy-MM-dd 会顶到标题）
+                    static NSDateFormatter *shortDayFmt;
+                    static dispatch_once_t shortOnce;
+                    dispatch_once(&shortOnce, ^{
+                        shortDayFmt = [[NSDateFormatter alloc] init];
+                        shortDayFmt.dateFormat = @"MM-dd";
+                    });
+                    NSString *dayStr = [shortDayFmt stringFromDate:day ?: [NSDate date]];
+                    headText = MGHas(v) ? [NSString stringWithFormat:@"%@ 周%@ · %.0f°C",
+                                           dayStr, wdName, v]
+                                        : [NSString stringWithFormat:@"%@ 周%@ · 无样本",
+                                           dayStr, wdName];
+                    headColor = MGAccentWarm();
+                } else {
+                    double peakTs = board[@"tempPeakTs"] ? [board[@"tempPeakTs"] doubleValue] : NAN;
+                    if (MGHas(peak) && MGHas(peakTs)) {
+                        static NSDateFormatter *peakFmt;
+                        static dispatch_once_t peakOnce;
+                        dispatch_once(&peakOnce, ^{
+                            peakFmt = [[NSDateFormatter alloc] init];
+                            peakFmt.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+                            peakFmt.dateFormat = @"EEE HH:mm";
+                        });
+                        NSString *when = [peakFmt stringFromDate:
+                                          [NSDate dateWithTimeIntervalSince1970:peakTs]];
+                        headText = [NSString stringWithFormat:@"%@ · %.0f°C", when, peak];
+                    } else if (MGHas(peak)) {
+                        headText = [NSString stringWithFormat:@"最高 %.0f°C", peak];
+                    } else {
+                        headText = @"—";
+                    }
+                }
+                MGDrawText(headText, NSMakeRect(leftX + cardW - kMGCardPad - 96, cy, 96, 14), 8.5,
+                           headColor, NSFontWeightRegular, NSTextAlignmentRight, YES);
+                cy += 15;
                 int thrDays = 0;
                 double thrTotal = 0;
                 NSDate *today = [NSDate date];
@@ -703,9 +761,17 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
                         NSRectFill(NSMakeRect(bx, cy + barH + 1, cellW, 2));
                     }
 
+                    if (i == heatHover) {
+                        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:
+                                             NSMakeRect(bx, cy, cellW, barH) xRadius:4 yRadius:4];
+                        [[MGAccentWarm() colorWithAlphaComponent:0.85] setStroke];
+                        ring.lineWidth = 1.2;
+                        [ring stroke];
+                    }
+
                     MGDrawText(label, NSMakeRect(bx, cy + barH + 4, cellW, 11), 8.5,
-                               (i == 6) ? secondary : tertiary,
-                               (i == 6) ? NSFontWeightSemibold : NSFontWeightRegular,
+                               (i == 6 || i == heatHover) ? secondary : tertiary,
+                               (i == 6 || i == heatHover) ? NSFontWeightSemibold : NSFontWeightRegular,
                                NSTextAlignmentCenter, NO);
                 }
 
@@ -805,6 +871,15 @@ static NSString *MGAlertTimeText(NSTimeInterval at) {
     NSRect r = _curveRects[slot];
     if (NSIsEmptyRect(r)) return;
     _mousePoint = NSMakePoint(NSMidX(r) - 5, NSMidY(r));
+    _hasMouse = YES;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)hoverFixtureHeatBar:(int)idx {
+    if (idx < 0 || idx > 6) return;
+    if (NSIsEmptyRect(_heatBarsRect) || _heatCellW <= 0) return;
+    _mousePoint = NSMakePoint(NSMinX(_heatBarsRect) + (_heatCellW + 3) * idx + _heatCellW / 2,
+                              NSMidY(_heatBarsRect));
     _hasMouse = YES;
     [self setNeedsDisplay:YES];
 }

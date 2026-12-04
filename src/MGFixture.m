@@ -410,11 +410,20 @@ NSDictionary<NSString *, id> *MGFixtureDailyBoard(void) {
         [health addObject:@(100.0 - i * 0.055 + 0.18 * sin(i * 1.7))];
     }
 
+    // 峰值时刻：跟 93°C 那根柱子（昨天）对齐，取昨天 14:30
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *yday = [cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:[NSDate date] options:0];
+    NSDate *midnight = [cal startOfDayForDate:yday ?: [NSDate date]];
+    NSDate *peakDay = [cal dateByAddingUnit:NSCalendarUnitHour value:14 toDate:midnight options:0];
+    NSDate *peakAt = [cal dateByAddingUnit:NSCalendarUnitMinute value:30 toDate:peakDay ?: midnight options:0];
+
     return @{
         @"tempMax": temps,
         @"health": health,
         @"cycle": @(128),
         @"rawMax": @(5240),
+        @"tempPeakTs": @([(peakAt ?: midnight) timeIntervalSince1970]),
+        @"tempPeakValue": @(93),
     };
 }
 

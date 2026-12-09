@@ -46,7 +46,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 - CPU-P / CPU-E / GPU / 电池 / SSD / 内存 / 无线温度，显示最低–最高–均值
 
 **历史**
-- 本机 SQLite 落盘（`~/Library/Application Support/MonitorGent/history.db`），保留 7 天
+- 本机 SQLite 落盘（`~/Library/Application Support/MonitorGent/history.db`），保留 14 天（7 天档 + 对比上周要用到「7–14 天前」那一段）
 - 1 小时 / 24 小时 / 7 天三档回看：2×3 六张曲线，点卡片可在同类指标间轮换，13 个指标都能看
 - 「近 7 天」柱子 hover 读数：停在某天就报那天日期与最高温，标题行平时报本周最热的一刻
 - 曲线 hover 读数：鼠标停在图上就报这一点的时刻和数值，并画出竖线与圆点（`screenshots/panel-history-hover.png`）

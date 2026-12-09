@@ -428,7 +428,7 @@ NSDictionary<NSString *, id> *MGFixtureDailyBoard(void) {
 }
 
 NSString *MGFixtureStorageText(void) {
-    return @"库 1.2 MB · 样本 1.0 万行 · 保留 7 天";
+    return @"库 1.2 MB · 样本 1.0 万行 · 保留 14 天";
 }
 
 NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MGFixturePreviousSeries(void) {

@@ -8,8 +8,11 @@
 #include <math.h>
 #include <time.h>
 
-/// 原始 1 分钟样本保留 7 天；再老的直接删（7 天档本身也只需要 7 天）
-static const NSTimeInterval kMGHistoryRetention = 7 * 86400.0;
+/// 原始 1 分钟样本保留 14 天。
+/// 为什么不是 7 天：7 天档只画「本周」，但「对比上周」要查 now-14d → now-7d，
+/// 只留 7 天等于把上周那一段永远删掉，虚线一辈子画不出来（0.12.0 上线的当日就踩了这个坑）。
+static const NSTimeInterval kMGHistoryRetention = 14 * 86400.0;
+static const NSInteger kMGHistoryRetentionDays = 14;
 /// 落库窗口：60 秒一行
 static const NSTimeInterval kMGHistoryWindow = 60.0;
 
@@ -549,7 +552,8 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     NSString *rowText = rows >= 10000
         ? [NSString stringWithFormat:@"%.1f 万行", rows / 10000.0]
         : [NSString stringWithFormat:@"%ld 行", (long)rows];
-    return [NSString stringWithFormat:@"库 %@ · 样本 %@ · 保留 7 天", size, rowText];
+    return [NSString stringWithFormat:@"库 %@ · 样本 %@ · 保留 %ld 天",
+            size, rowText, (long)kMGHistoryRetentionDays];
 }
 
 - (BOOL)exportToPath:(NSString *)path json:(BOOL)json error:(NSError **)error {

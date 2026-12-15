@@ -49,6 +49,10 @@ static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
 static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
 static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心
 static NSString *const kMGIconStyleKey  = @"MGIconStyle";      // 0 胶囊液柱 / 1 空心圆环
+// 隐藏的页（元素为 MGPage 的 NSNumber）。没这个 key = 全显示
+static NSString *const kMGHiddenPagesKey = @"MGHiddenPages";
+// 是否已经按机型自动判过一次页签（避免用户手工打开「电池」后又被他自动关掉）
+static NSString *const kMGPagePrefsTouchedKey = @"MGPagePrefsTouched";
 
 // 趋势图固定覆盖约 90 秒；点数随刷新间隔换算，间隔慢就少存点、快就多存点，窗口时长保持一致。
 static const NSTimeInterval kMGHistoryWindow = 90.0;
@@ -97,6 +101,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGAppearance _appearance;
     MGStyle _style;
     MGGaugeStyle _iconStyle;
+    NSMutableSet<NSNumber *> *_hiddenPages;   // 用户（或机型判断）关掉的页
 }
 
 #pragma mark - 生命周期
@@ -139,6 +144,12 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _iconStyle = (MGGaugeStyle)[defaults integerForKey:kMGIconStyleKey];
     _interval = [defaults doubleForKey:kMGIntervalKey];
     if (_interval < 0.5) _interval = 1.0;
+
+    // 面板要显示哪几页：用户关掉过的都记在 kMGHiddenPagesKey 里
+    _hiddenPages = [NSMutableSet set];
+    for (NSNumber *n in [defaults arrayForKey:kMGHiddenPagesKey]) {
+        if (n.integerValue >= 0 && n.integerValue < MGPageCount) [_hiddenPages addObject:@(n.integerValue)];
+    }
 
     _powerHistory = [NSMutableArray array];
     _tempHistory = [NSMutableArray array];
@@ -284,6 +295,8 @@ static const CGFloat kMGStatusIconSize = 16;
     _scrollView.contentView.contentInsets = NSEdgeInsetsZero;
 
     _panelView = [[MGPanelView alloc] initWithFrame:frame];
+    _panelView.visiblePages = [self visiblePages];
+    [self logVisiblePagesIfDebug];
     _panelView.autoresizingMask = NSViewWidthSizable;   // 宽度随滚动区，高度保持自然全高
     _scrollView.documentView = _panelView;
     [container addSubview:_scrollView];
@@ -607,6 +620,8 @@ static const CGFloat kMGStatusIconSize = 16;
 
     [self attachProcessIcons:snapshot];
 
+    [self autoHidePagesForThisMachine:snapshot];
+
     [self updateStatusTitle:snapshot];
 
     _panelView.snapshot = snapshot;
@@ -819,6 +834,83 @@ static const CGFloat kMGStatusIconSize = 16;
     }
 }
 
+#pragma mark - 页签显示（右键自定义）
+
+/// 当前要显示的页（至少一页）
+- (NSArray<NSNumber *> *)visiblePages {
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSNumber *n in MGAllPages()) {
+        if (![_hiddenPages containsObject:n]) [list addObject:n];
+    }
+    if (!list.count) [list addObject:@(MGPageOverview)];
+    return list;
+}
+
+- (void)saveHiddenPages {
+    NSArray *sorted = [_hiddenPages.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        return [a compare:b];
+    }];
+    [[NSUserDefaults standardUserDefaults] setObject:sorted forKey:kMGHiddenPagesKey];
+}
+
+- (void)applyPageVisibility {
+    _panelView.visiblePages = [self visiblePages];
+    if (_popover.isShown) [self resizePanelToFit];
+    [self logVisiblePagesIfDebug];
+}
+
+/// 调试用：MG_DEBUG_PAGES=1 启动时打印当前可见页，排查「右键关掉某页没生效」类问题
+- (void)logVisiblePagesIfDebug {
+    if (!getenv("MG_DEBUG_PAGES")) return;
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSNumber *n in [self visiblePages]) [names addObject:MGPageTitle((MGPage)n.integerValue)];
+    NSLog(@"[MG] 可见页：%@（隐藏 %lu 页）",
+          [names componentsJoinedByString:@"/"], (unsigned long)_hiddenPages.count);
+}
+
+/// 右键菜单里勾/取消某一页。最后一个可见页不允许关掉，否则面板就空了
+- (void)togglePage:(NSMenuItem *)sender {
+    NSNumber *n = @(sender.tag);
+    if ([_hiddenPages containsObject:n]) {
+        [_hiddenPages removeObject:n];
+    } else {
+        if ([self visiblePages].count <= 1) {
+            NSBeep();
+            return;
+        }
+        [_hiddenPages addObject:n];
+    }
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kMGPagePrefsTouchedKey];
+    [self saveHiddenPages];
+    [self applyPageVisibility];
+}
+
+- (BOOL)hiddenPagesContains:(MGPage)page {
+    return [_hiddenPages containsObject:@(page)];
+}
+
+- (void)showAllPages:(NSMenuItem *)sender {
+    [_hiddenPages removeAllObjects];
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kMGPagePrefsTouchedKey];
+    [self saveHiddenPages];
+    [self applyPageVisibility];
+}
+
+/// 机型自适应：第一次运行时，若这台机器根本没有电池（Mac mini / Mac Studio / Mac Pro），
+/// 直接把「电池」页收起来——台式机用户看那一页只有「无电池」三个字
+- (void)autoHidePagesForThisMachine:(MGSnapshot *)snapshot {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults boolForKey:kMGPagePrefsTouchedKey]) return;
+    [defaults setBool:YES forKey:kMGPagePrefsTouchedKey];
+
+    if (snapshot.battery.percent >= 0) return;      // 有电池，不动
+    if ([_hiddenPages containsObject:@(MGPageBattery)]) return;
+
+    [_hiddenPages addObject:@(MGPageBattery)];
+    [self saveHiddenPages];
+    [self applyPageVisibility];
+}
+
 #pragma mark - 右键菜单
 
 - (void)showMenu {
@@ -892,6 +984,35 @@ static const CGFloat kMGStatusIconSize = 16;
     }
     intervalRoot.submenu = intervalMenu;
     [menu addItem:intervalRoot];
+
+    // 显示的页面：台式机用不上电池，关掉之后页签会重新平分宽度
+    NSMenuItem *pagesRoot = [[NSMenuItem alloc] initWithTitle:@"显示的页面" action:nil keyEquivalent:@""];
+    NSMenu *pagesMenu = [[NSMenu alloc] init];
+    NSUInteger visibleCount = [self visiblePages].count;
+    for (NSNumber *n in MGAllPages()) {
+        MGPage pg = (MGPage)n.integerValue;
+        BOOL on = ![self hiddenPagesContains:pg];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:MGPageTitle(pg)
+                                                     action:@selector(togglePage:)
+                                              keyEquivalent:@""];
+        item.target = self;
+        item.tag = pg;
+        item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+        // 只剩一页时不允许再关（关了面板就空了）
+        item.enabled = on ? (visibleCount > 1) : YES;
+        if (pg == MGPageBattery) {
+            item.toolTip = @"台式机（Mac mini / Studio / Pro）没有电池，可以把这页关掉。";
+        }
+        [pagesMenu addItem:item];
+    }
+    [pagesMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *resetPages = [[NSMenuItem alloc] initWithTitle:@"全部显示"
+                                                       action:@selector(showAllPages:)
+                                                keyEquivalent:@""];
+    resetPages.target = self;
+    [pagesMenu addItem:resetPages];
+    pagesRoot.submenu = pagesMenu;
+    [menu addItem:pagesRoot];
 
     // 菜单栏标记：胶囊液柱 / 空心圆环（同一份压力数据，只换画法）
     NSMenuItem *gaugeRoot = [[NSMenuItem alloc] initWithTitle:@"菜单栏标记" action:nil keyEquivalent:@""];

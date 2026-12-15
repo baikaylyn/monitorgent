@@ -23,6 +23,11 @@ typedef NS_ENUM(NSInteger, MGPage) {
 
 @interface MGPanelView : NSView
 
+/// 全部页（按顺序），离屏渲染与宿主共用
+NSArray<NSNumber *> *MGAllPages(void);
+/// 页签标题：概览 / 内存 / 电池 / I/O / 传感器 / 历史
+NSString *MGPageTitle(MGPage page);
+
 @property (nonatomic, strong, nullable) MGSnapshot *snapshot;
 
 /// 迷你趋势图数据（最近 N 个采样，NAN 表示该点缺失）
@@ -109,6 +114,10 @@ typedef NS_ENUM(NSInteger, MGPage) {
 
 /// 当前页；切换后视图高度会变，通过 onLayoutChanged 通知宿主重设 popover 尺寸
 @property (nonatomic) MGPage page;
+
+/// 要显示哪几页（有序，元素为 MGPage）。空数组 = 全显示。
+/// 台式机没有电池，可以在右键菜单里把「电池」页关掉——页签少一个，每格就更宽。
+@property (nonatomic, copy) NSArray<NSNumber *> *visiblePages;
 @property (nonatomic, copy, nullable) void (^onLayoutChanged)(void);
 
 /// 开启/关闭动效（面板可见时开，关闭时停，避免后台空转）

@@ -477,6 +477,21 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         panel.refreshText = @"1.0s";
         panel.page = (MGPage)page;
 
+        // 截图用：MG_FIXTURE_HIDDEN="2" 可以把指定页藏起来（演示「台式机不要电池页」）
+        const char *hideEnv = getenv("MG_FIXTURE_HIDDEN");
+        if (hideEnv && hideEnv[0]) {
+            NSMutableSet *hide = [NSMutableSet set];
+            for (NSString *s in [[NSString stringWithUTF8String:hideEnv] componentsSeparatedByString:@","]) {
+                [hide addObject:@(s.intValue)];
+            }
+            NSMutableArray *vis = [NSMutableArray array];
+            for (NSNumber *n in MGAllPages()) {
+                if (![hide containsObject:n]) [vis addObject:n];
+            }
+            panel.visiblePages = vis;
+            panel.page = (MGPage)page;
+        }
+
         // 「历史」页的数据由宿主回灌，离屏渲染时用 fixture 顶上
         if (page == MGPageHistory) {
             // 金标固定用 7 天档 + 打开对比：这样第 5 页同时能看到三档 chip、对比开关和虚线

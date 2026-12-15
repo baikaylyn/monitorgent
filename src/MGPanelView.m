@@ -10,6 +10,29 @@
 #import "MGPanelViewInternal.h"
 #include <math.h>
 
+NSArray<NSNumber *> *MGAllPages(void) {
+    static NSArray *all;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *m = [NSMutableArray array];
+        for (int i = 0; i < MGPageCount; i++) [m addObject:@(i)];
+        all = [m copy];
+    });
+    return all;
+}
+
+NSString *MGPageTitle(MGPage page) {
+    switch (page) {
+        case MGPageOverview: return @"概览";
+        case MGPageMemory:   return @"内存";
+        case MGPageBattery:  return @"电池";
+        case MGPageIO:       return @"I/O";
+        case MGPageSensors:  return @"传感器";
+        case MGPageHistory:  return @"历史";
+        default:             return @"";
+    }
+}
+
 @implementation MGPanelView
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -29,6 +52,7 @@
         _updateTitle = @"检查更新";
         _updateNote = @"点一下检查是否有新版本";
         _page = MGPageOverview;
+        _visiblePages = MGAllPages();
         _eased = [NSMutableDictionary dictionary];
         _cardRects = [NSMutableDictionary dictionary];
         _cardTints = [NSMutableDictionary dictionary];
@@ -51,6 +75,49 @@
 }
 
 - (BOOL)isFlipped { return YES; }
+
+#pragma mark - 可见页
+
+/// 实际要画的页（已按 MGPage 顺序排好）。用户把某一页关掉后，页签会自动重新平分宽度。
+- (NSArray<NSNumber *> *)orderedVisiblePages {
+    if (!_visiblePages.count) return MGAllPages();
+    return _visiblePages;
+}
+
+- (void)setVisiblePages:(NSArray<NSNumber *> *)visiblePages {
+    NSMutableArray *norm = [NSMutableArray array];
+    for (int i = 0; i < MGPageCount; i++) {
+        if ([visiblePages containsObject:@(i)]) [norm addObject:@(i)];
+    }
+    if (!norm.count) [norm addObject:@(MGPageOverview)];   // 至少留一页
+
+    BOOL same = (norm.count == _visiblePages.count);
+    if (same) {
+        for (NSUInteger i = 0; i < norm.count; i++) {
+            if (![norm[i] isEqual:_visiblePages[i]]) { same = NO; break; }
+        }
+    }
+    if (same) return;
+
+    _visiblePages = [norm copy];
+
+    // 当前页被关掉了就跳到最近的可见页（优先往后找，找不到取第一页）
+    if (![norm containsObject:@(_page)]) {
+        MGPage next = (MGPage)[norm.firstObject intValue];
+        for (NSNumber *n in norm) {
+            if (n.integerValue > _page) { next = (MGPage)n.integerValue; break; }
+        }
+        _page = next;
+        _pillReady = NO;
+    }
+
+    for (int i = 0; i < MGPageCount; i++) _tabRects[i] = NSZeroRect;
+    [_cardRects removeAllObjects];
+    _hoverCardKey = nil;
+    _hoverDetailT = 0;
+    [self setNeedsDisplay:YES];
+    if (self.onLayoutChanged) self.onLayoutChanged();
+}
 
 + (CGFloat)panelWidth { return kMGWidth; }
 
@@ -597,7 +664,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     _mousePoint = p;
     if (!_hasMouse) { _specPoint = p; _hasMouse = YES; }
     NSInteger tab = -1;
-    for (int i = 0; i < MGPageCount; i++) {
+    for (NSNumber *n in [self orderedVisiblePages]) {
+        int i = n.intValue;
         if (NSPointInRect(p, _tabRects[i])) { tab = i; break; }
     }
     if (tab != _hoverTab) {
@@ -630,7 +698,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    for (int i = 0; i < MGPageCount; i++) {
+    for (NSNumber *n in [self orderedVisiblePages]) {
+        int i = n.intValue;
         if (NSPointInRect(p, _tabRects[i]) && _page != (MGPage)i) {
             _page = (MGPage)i;
             // 换页后旧卡片的矩形全部失效，别再拿它做命中
@@ -760,9 +829,12 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         }
 
         NSArray<NSString *> *titles = @[@"概览", @"内存", @"电池", @"I/O", @"传感器", @"历史"];
-        CGFloat segW = cw / titles.count;
-        for (NSUInteger i = 0; i < titles.count; i++) {
-            _tabRects[i] = NSMakeRect(x0 + segW * i, y, segW, kMGTabH);
+        (void)titles;
+        NSArray<NSNumber *> *pages = [self orderedVisiblePages];
+        CGFloat segW = cw / MAX(1.0, (CGFloat)pages.count);
+        for (int i = 0; i < MGPageCount; i++) _tabRects[i] = NSZeroRect;
+        for (NSUInteger k = 0; k < pages.count; k++) {
+            _tabRects[pages[k].integerValue] = NSMakeRect(x0 + segW * k, y, segW, kMGTabH);
         }
 
         if (draw) {
@@ -770,11 +842,12 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             CGFloat targetX = _tabRects[_page].origin.x + 3;
             if (!_pillReady) { _pillX = targetX; _pillReady = YES; }
 
-            for (NSUInteger i = 0; i < titles.count; i++) {
-                BOOL selected = (_page == (MGPage)i);
-                BOOL hovered = (_hoverTab == (NSInteger)i);
+            for (NSUInteger k = 0; k < pages.count; k++) {
+                NSInteger pg = pages[k].integerValue;
+                BOOL selected = (_page == (MGPage)pg);
+                BOOL hovered = (_hoverTab == pg);
                 if (!hovered || selected) continue;
-                NSRect pill = NSInsetRect(_tabRects[i], 3, 3);
+                NSRect pill = NSInsetRect(_tabRects[pg], 3, 3);
                 NSBezierPath *pp = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:8 yRadius:8];
                 [MGSelHover() setFill];
                 [pp fill];
@@ -792,10 +865,12 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             [sp fill];
             [NSGraphicsContext restoreGraphicsState];
 
-            for (NSUInteger i = 0; i < titles.count; i++) {
-                BOOL selected = (_page == (MGPage)i);
-                NSRect seg = _tabRects[i];
-                MGDrawText(titles[i], NSMakeRect(seg.origin.x, y + 6, seg.size.width, 15), 11,
+            for (NSUInteger k = 0; k < pages.count; k++) {
+                NSInteger pg = pages[k].integerValue;
+                BOOL selected = (_page == (MGPage)pg);
+                NSRect seg = _tabRects[pg];
+                MGDrawText(MGPageTitle((MGPage)pg),
+                           NSMakeRect(seg.origin.x, y + 6, seg.size.width, 15), 11,
                            selected ? [NSColor labelColor] : MGSecondary(),
                            selected ? NSFontWeightSemibold : NSFontWeightMedium,
                            NSTextAlignmentCenter, NO);

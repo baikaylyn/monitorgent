@@ -68,6 +68,9 @@ NS_ASSUME_NONNULL_BEGIN
     CFTimeInterval _lastTick;
 }
 
+// 可见页列表（按 MGPage 顺序）：页签绘制、悬停、点击都按它遍历
+- (NSArray<NSNumber *> *)orderedVisiblePages;
+
 // 卡片悬停：页面布局时登记矩形、取展开高度、画详情单元格（实现都在 MGPanelView.m）
 - (BOOL)isCardHovered:(NSString *)key;
 - (CGFloat)hoverExtraForCard:(NSString *)key cells:(NSInteger)cells;

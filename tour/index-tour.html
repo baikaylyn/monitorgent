@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MonitorGent 功能导览</title>
+<style>
+  :root{
+    --bg:#0B0C0F; --ink:#ECEEF2; --ink2:rgba(236,238,242,.66); --ink3:rgba(236,238,242,.38);
+    --blue:#0A84FF; --line:rgba(255,255,255,.09);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#000;overflow:hidden}
+  body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Helvetica Neue",sans-serif;
+    -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+  #stage{position:relative;width:1920px;height:1080px;overflow:hidden;color:var(--ink);
+    background:radial-gradient(120% 95% at 28% 18%,#191B21 0%,#101116 48%,#09090B 100%)}
+  #vig{position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(90% 80% at 50% 50%,transparent 55%,rgba(0,0,0,.42) 100%)}
+
+  /* ---------- 面板层 ---------- */
+  #panel{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  #panel img{position:absolute;left:0;top:0;display:block;transform-origin:0 0;
+    border-radius:16px;box-shadow:0 60px 120px rgba(0,0,0,.62),0 12px 28px rgba(0,0,0,.42),0 0 0 1px rgba(255,255,255,.07)}
+  #hl{position:absolute;border-radius:16px;border:2.5px solid rgba(10,132,255,.95);
+    box-shadow:0 0 0 7px rgba(10,132,255,.16),0 0 34px rgba(10,132,255,.30);opacity:0;pointer-events:none}
+  #cur{position:absolute;left:0;top:0;width:30px;height:30px;opacity:0;pointer-events:none;
+    filter:drop-shadow(0 4px 8px rgba(0,0,0,.55))}
+  #rip{position:absolute;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;
+    border:2px solid rgba(255,255,255,.85);opacity:0;pointer-events:none}
+
+  /* ---------- 菜单栏 / 弹窗 ---------- */
+  #mb{position:absolute;left:50px;top:416px;width:940px;height:220px;border-radius:22px;
+    background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.035));
+    border:1px solid var(--line);opacity:0}
+  #mbTag{position:absolute;left:32px;top:26px;font-size:18px;letter-spacing:.20em;color:var(--ink3)}
+  #mbRight{position:absolute;right:32px;top:26px;font-size:18px;letter-spacing:.06em;color:var(--ink3)}
+  #mbItem{position:absolute;left:0;top:0;transform-origin:0 0;opacity:0}
+  #mbItem img{position:absolute;left:0;top:0;display:block;transform-origin:0 0}
+  #toastBox{position:absolute;left:0;top:0;transform-origin:0 0;opacity:0}
+  #toastBox img{position:absolute;left:0;top:0;display:block;transform-origin:0 0;border-radius:14px;
+    box-shadow:0 30px 60px rgba(0,0,0,.55)}
+
+  /* ---------- 右栏 ---------- */
+  #col{position:absolute;left:1016px;top:232px;width:830px}
+  #chap{font-size:19px;letter-spacing:.28em;color:var(--blue);font-weight:600}
+  #ttl{margin-top:22px;font-size:62px;line-height:1.22;font-weight:700;letter-spacing:.01em}
+  #rule{margin-top:26px;width:88px;height:3px;border-radius:3px;background:var(--blue);transform-origin:0 50%}
+  #lines{margin-top:32px;display:flex;flex-direction:column;gap:18px}
+  #lines div{font-size:28px;line-height:1.6;color:var(--ink2);letter-spacing:.01em}
+  #lines div b{color:var(--ink);font-weight:600}
+  #steps{position:absolute;left:1016px;top:900px;width:830px;display:flex;gap:10px;align-items:center}
+  #steps i{display:block;height:4px;border-radius:4px;background:rgba(255,255,255,.14);flex:1}
+  #steps i.on{background:var(--blue)}
+  #steps i.done{background:rgba(255,255,255,.34)}
+  #stepTx{position:absolute;left:1016px;top:862px;width:830px;font-size:17px;letter-spacing:.18em;color:var(--ink3)}
+  #prog{position:absolute;left:0;bottom:0;height:3px;background:var(--blue);opacity:.85}
+
+  /* ---------- 标题卡 ---------- */
+  #title{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0}
+  #tBig{font-size:92px;font-weight:700;letter-spacing:.01em}
+  #tSub{margin-top:26px;font-size:28px;color:var(--ink2);letter-spacing:.06em}
+  #tNote{margin-top:44px;font-size:19px;color:var(--ink3);letter-spacing:.14em}
+  #tLine{margin-top:38px;width:220px;height:3px;border-radius:3px;background:var(--blue)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="panel"></div>
+  <div id="mb"><div id="mbTag">菜单栏</div><div id="mbRight">右侧常驻</div></div>
+  <div id="mbItem"></div>
+  <div id="toastBox"></div>
+  <div id="hl"></div>
+  <div id="cur">
+    <svg width="30" height="30" viewBox="0 0 30 30"><path d="M5 3 L5 23 L10.4 18.2 L14 26.4 L17.6 24.8 L14 16.8 L21.2 16.6 Z"
+      fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  </div>
+  <div id="rip"></div>
+
+  <div id="col">
+    <div id="chap"></div>
+    <div id="ttl"></div>
+    <div id="rule"></div>
+    <div id="lines"></div>
+  </div>
+  <div id="stepTx"></div>
+  <div id="steps"></div>
+  <div id="prog"></div>
+
+  <div id="title">
+    <div id="tBig"></div>
+    <div id="tSub"></div>
+    <div id="tLine"></div>
+    <div id="tNote"></div>
+  </div>
+  <div id="vig"></div>
+</div>
+
+<script src="assets/manifest.js"></script>
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const A = window.ASSETS;
+  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  const easeOut=t=>1-Math.pow(1-t,3);
+  const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+  const tw=(t,a,b,e=easeOut)=>{ if(t<=a) return 0; if(t>=b) return 1; return e((t-a)/(b-a)); };
+
+  /* ---------- 视口：左侧给面板，右侧给文字 ---------- */
+  const VIEW={cx:520, cy:548, w:940, h:980};
+
+  /* ---------- 分区矩形（面板坐标，单位 pt） ---------- */
+  const R={
+    p0:{power:[12,76,336,252],temp:[12,337,336,131],cpu:[12,477,336,165],gpu:[12,651,336,83],
+        procs:[12,743,336,209],update:[12,961,336,65]},
+    p1:{main:[12,76,336,242],procs:[12,327,336,209]},
+    p2:{rings:[12,76,336,125],power:[12,210,336,114],cap:[12,333,336,188],elec:[12,530,336,167],
+        adapter:[12,706,336,137],both:[12,530,336,313]},
+    p3:{net:[12,76,336,145],disk:[12,230,336,111],storage:[12,350,336,123],both:[12,230,336,243]},
+    p4:{temp:[12,76,336,236],each:[12,321,336,487],sys:[12,817,336,167],eachsys:[12,321,336,663]},
+    p5:{chips:[12,78,336,24],today:[12,142,336,88],procwatch:[12,239,336,71],throttle:[12,319,336,108],
+        charts:[12,437,336,287],alerts:[12,723,336,112],week:[12,845,336,107]}
+  };
+  const TAB=i=>[12+56*i+28,54];
+
+  /* ---------- 分镜 ---------- */
+  const S=[];
+  const add=o=>S.push(o);
+  add({id:'open',kind:'title',dur:4.5,big:'MonitorGent 功能导览',sub:'v0.20.1 · macOS 菜单栏硬件监测',
+       note:'菜单栏 · 概览 · 内存 · 电池 · I/O · 传感器 · 历史 · 后台异常'});
+
+  add({id:'mb1',kind:'menu',dur:6.0,chap:'01 · 菜单栏',title:'菜单栏常驻',
+       lines:['平时只占菜单栏一个位置，<b>点一下</b>展开完整面板','左边是内存压力，右边是温度'],
+       asset:'status_b0_ring0'});
+  add({id:'mb2',kind:'menu',dur:6.0,chap:'01 · 菜单栏',title:'两种标记画法',
+       lines:['右键可切换：<b>胶囊液柱</b>（默认）或<b>空心圆环</b>','读数、分隔线、温度计的位置完全一致'],
+       asset:'status_b0_ring1'});
+  add({id:'mb3',kind:'menu',dur:6.5,chap:'01 · 菜单栏',title:'红点与黄点',
+       lines:['<b>红点</b> = 正在降频','<b>黄点</b> = 后台有异常进程，红点优先'],
+       asset:'status_b1_ring0',swap:{at:3.0,asset:'status_b2_ring0'}});
+  add({id:'mb4',kind:'menu',dur:6.5,chap:'01 · 菜单栏',title:'右键菜单能改什么',
+       lines:['菜单栏文字 · 副读数 · 刷新间隔 · 外观 · 面板风格','历史与告警 · 开机自启 · 在 Finder 中显示'],
+       asset:'status_b0_ring0'});
+
+  add({id:'pop',dur:4.0,chap:'02 · 概览',title:'点开就是完整面板',
+       lines:['六个页签：概览 / 内存 / 电池 / I/O / 传感器 / 历史','面板高度按屏幕可见区收敛，内容超高时在面板内滚动'],
+       asset:'p0',rect:[0,0,360,640],rect2:[0,413,360,640],enter:'pop'});
+  add({id:'ov1',dur:7.0,chap:'02 · 概览',title:'整机功率',
+       lines:['整机 <b>45.2 W</b>，适配器 20.0 V · 2.26 A','下面是 SoC 分解：CPU / GPU / ANE / DRAM / 其他'],
+       asset:'p0',rect:R.p0.power,hl:true});
+  add({id:'ov2',dur:7.0,chap:'02 · 概览',title:'停在卡片上会展开详情',
+       lines:['近期均值、峰值、电池充放电与适配器额定功率','鼠标移开就收起来'],
+       asset:'p0',rect:R.p0.power,swap:{at:1.1,asset:'p0_hover_ov.power',card:'ov.power'},cursor:{to:[300,300]}});
+  add({id:'ov3',dur:6.5,chap:'02 · 概览',title:'温度',
+       lines:['CPU-P / CPU-E / GPU / 电池 / SSD / 内存 六个点位','横条是这一路的最低–最高区间，圆点是当前值'],
+       asset:'p0',rect:R.p0.temp,hl:true});
+  add({id:'ov4',dur:6.5,chap:'02 · 概览',title:'CPU',
+       lines:['P 核与 E 核的频率、占用，<b>十根柱子</b>是每个核心','下方两条曲线是用户态与系统态占比'],
+       asset:'p0',rect:R.p0.cpu,hl:true});
+  add({id:'ov5',dur:5.5,chap:'02 · 概览',title:'GPU',
+       lines:['占用率、核心数与刷新率','显存：已用与已分配'],
+       asset:'p0',rect:R.p0.gpu,hl:true});
+  add({id:'ov6',dur:6.5,chap:'02 · 概览',title:'谁在吃 CPU',
+       lines:['按 CPU 占比排序，右侧同时给出驻留内存','最忙的那一行会高亮'],
+       asset:'p0',rect:R.p0.procs,hl:true});
+  add({id:'ov7',dur:6.5,chap:'02 · 概览',title:'更新',
+       lines:['点一下检查新版本，有新版就<b>一键下载安装并重启</b>','全程不打开任何网页'],
+       asset:'p0',rect:R.p0.update,hl:true});
+
+  add({id:'mem1',dur:7.5,chap:'03 · 内存',title:'压力与已用',
+       lines:['左边是内存压力（不可回收占比），右边是已用','压力等级直接读系统的内存压力状态'],
+       asset:'p0',rect:R.p0.update,swap:{at:0.9,asset:'p1',rect:R.p1.main,click:true,tab:1},hl:true});
+  add({id:'mem2',dur:6.5,chap:'03 · 内存',title:'四段构成',
+       lines:['App 内存 / 联动内存 / 已压缩 / 可用','下面还有交换区与读写速率'],
+       asset:'p1',rect:[12,176,336,134],hl:true});
+  add({id:'mem3',dur:6.5,chap:'03 · 内存',title:'内存占用排行',
+       lines:['CPU 占比、驻留内存、活跃内存三列并排','口径与系统 ps 一致'],
+       asset:'p1',rect:R.p1.procs,hl:true});
+
+  add({id:'bat1',dur:6.5,chap:'04 · 电池',title:'电量与健康度',
+       lines:['系统电量与健康度<b>双环</b>','充电状态直接标在卡片右上角'],
+       asset:'p1',rect:R.p1.procs,swap:{at:0.9,asset:'p2',rect:R.p2.rings,click:true,tab:2},hl:true});
+  add({id:'bat2',dur:6.5,chap:'04 · 电池',title:'充电功率',
+       lines:['当前 <b>3.40 W</b>，适配器额定 60 W','下面一行是此刻最耗电的应用'],
+       asset:'p2',rect:R.p2.power,hl:true});
+  add({id:'bat3',dur:7.5,chap:'04 · 电池',title:'容量与循环',
+       lines:['系统电量、硬件电量、设计容量、最大容量、循环次数','停上去还会展开健康度与寿命消耗'],
+       asset:'p2',rect:R.p2.cap,swap:{at:1.2,asset:'p2_hover_bat.cap',card:'bat.cap'},cursor:{to:[300,430]}});
+  add({id:'bat4',dur:6.0,chap:'04 · 电池',title:'电芯与适配器',
+       lines:['电流、电压、电池功率、系统负载、充满时间','适配器一侧是电压、电流、输入功率与 PD 上限'],
+       asset:'p2',rect:R.p2.both,hl:true});
+
+  add({id:'io1',dur:7.5,chap:'05 · I/O',title:'网络',
+       lines:['上下行实时速率与累计流量','本机地址、公网 IP 与国家码、Wi-Fi 名称'],
+       asset:'p2',rect:R.p2.both,swap:{at:0.9,asset:'p3',rect:R.p3.net,click:true,tab:3},hl:true});
+  add({id:'io2',dur:7.0,chap:'05 · I/O',title:'磁盘与存储',
+       lines:['读写速率与累计读写量','内置盘与外接卷分列，各自的可用空间'],
+       asset:'p3',rect:R.p3.both,hl:true});
+
+  add({id:'sen1',dur:7.0,chap:'06 · 传感器',title:'温度传感器',
+       lines:['按器件分组：CPU-P / CPU-E / GPU / 电池 / SSD / 内存 / 无线','横条是最低–最高区间，圆点是均值'],
+       asset:'p3',rect:R.p3.both,swap:{at:0.9,asset:'p4',rect:R.p4.temp,click:true,tab:4},hl:true});
+  add({id:'sen2',dur:7.0,chap:'06 · 传感器',title:'逐点温度与系统信息',
+       lines:['<b>20 个测点</b>逐个列出当前值','下面是系统版本、芯片、运行时长、负载与进程数'],
+       asset:'p4',rect:R.p4.eachsys,hl:true});
+
+  add({id:'h1',dur:8.0,chap:'07 · 历史',title:'三档回看与对比上周',
+       lines:['<b>1 小时 / 24 小时 / 7 天</b>三档切换','打开「对比上周」，每张卡叠一条上周同期的虚线'],
+       asset:'p4',rect:R.p4.eachsys,swap:{at:0.9,asset:'p5',rect:R.p5.chips,click:true,tab:5},hl:true,
+       swap2:{at:3.4,asset:'p5_range0',rect:R.p5.chips}});
+  add({id:'h2',dur:7.0,chap:'07 · 历史',title:'今日小结',
+       lines:['最高温、最高功率、平均功率、当日电量变化','还带一句与昨日同时段的同比：温度 +6.3°C · 功率 +9.5%'],
+       asset:'p5',rect:R.p5.today,hl:true});
+  add({id:'h3',dur:7.5,chap:'07 · 历史',title:'后台异常',
+       lines:['没有可疑进程时，这里显示判据说明','抓到时会写明进程名、能耗是自身基线的几倍、已持续多久'],
+       asset:'p5',rect:R.p5.procwatch,hl:true,swap:{at:3.0,asset:'p5_procwatch',rect:R.p5.procwatch}});
+  add({id:'h4',dur:7.0,chap:'07 · 历史',title:'降频判断',
+       lines:['负载、温度、P 核频率<b>三个条件同时满足</b>才判定','带迟滞，并累计今天的降频时长'],
+       asset:'p5',rect:R.p5.throttle,hl:true});
+  add({id:'h5',dur:8.5,chap:'07 · 历史',title:'六张曲线',
+       lines:['整机功率、CPU 温度、内存占用、网络下行、磁盘读取、GPU 占用','鼠标停在曲线上，读出这一刻的时刻与数值'],
+       asset:'p5',rect:R.p5.charts,hl:true,swap:{at:3.0,asset:'p5_hover_chart0',rect:R.p5.charts},cursor:{to:[110,480]}});
+  add({id:'h6',dur:7.0,chap:'07 · 历史',title:'最近告警',
+       lines:['按天留痕：内存压力、适配器功率、温度、后台异常耗电','记录常开，系统通知可以单独开关'],
+       asset:'p5',rect:R.p5.alerts,hl:true});
+  add({id:'h7',dur:8.0,chap:'07 · 历史',title:'近 7 天与电池长期',
+       lines:['每天最高温上色，压过的日子垫红条并给出本周累计','电池健康度与循环次数的 30 天趋势'],
+       asset:'p5',rect:R.p5.week,hl:true,swap:{at:3.2,asset:'p5_heat2',rect:R.p5.week},cursor:{to:[95,905]}});
+
+  add({id:'t1',kind:'toast',dur:7.5,chap:'08 · 后台异常',title:'弹窗型警告',
+       lines:['检出后贴着菜单栏图标下方滑出一张卡片','<b>不抢焦点、不打断输入</b>，10 秒自动收起'],
+       asset:'toast',item:'status_b2_ring0'});
+  add({id:'t2',kind:'toast',dur:6.0,chap:'08 · 后台异常',title:'三级反应',
+       lines:['≥50 菜单栏黄点 · ≥70 弹窗与系统通知 · ≥85 进「最近告警」','点一下卡片直接跳到历史页'],
+       asset:'toast',item:'status_b2_ring0'});
+
+  add({id:'end',kind:'title',dur:6.5,big:'MonitorGent',sub:'v0.20.1',
+       note:'数据全部来自本机 IOKit / sysctl / SMC · 不联网、不上传 · MIT'});
+
+  /* ---------- 时间轴 ---------- */
+  let acc=0;
+  S.forEach(s=>{ s.t0=acc; acc+=s.dur; s.t1=acc; });
+  const DUR=acc;
+  const CHAPS=['01 · 菜单栏','02 · 概览','03 · 内存','04 · 电池','05 · I/O','06 · 传感器','07 · 历史','08 · 后台异常'];
+
+  /* ---------- 图片池：一次建好，逐帧只改透明度 ---------- */
+  const used=new Set();
+  S.forEach(s=>{ if(s.asset) used.add(s.asset);
+    if(s.swap&&s.swap.asset) used.add(s.swap.asset);
+    if(s.swap2&&s.swap2.asset) used.add(s.swap2.asset);
+    if(s.item) used.add(s.item); });
+  const POOL={};
+  const panel=$('panel'), mbItem=$('mbItem'), toastBox=$('toastBox');
+  used.forEach(k=>{
+    const a=A[k]; if(!a){ console.warn('missing asset',k); return; }
+    const im=new Image();
+    im.src=a.src; im.dataset.k=k;
+    im.style.width=a.w+'px'; im.style.height=a.h+'px';
+    im.style.opacity='0';
+    if(k.startsWith('status_')){ mbItem.appendChild(im); }
+    else if(k==='toast'){ toastBox.appendChild(im); }
+    else { panel.appendChild(im); }
+    POOL[k]=im;
+  });
+
+  /* ---------- 状态与镜头 ---------- */
+  function stateOf(s,local){
+    let asset=s.asset, rect=s.rect, card=s.card, fit=s.fit;
+    const sw = s.swap2 && local>=s.swap2.at ? s.swap2 : (s.swap && local>=s.swap.at ? s.swap : null);
+    if(sw){ asset=sw.asset; rect=sw.rect||rect; card=sw.card||card; fit=false; }
+    return {asset,rect,card,fit,sw};
+  }
+  function rectOf(st){
+    const a=A[st.asset]; if(!a) return [0,0,360,900];
+    if(st.card && a.cards && a.cards[st.card]) return a.cards[st.card];
+    if(st.rect) return st.rect;
+    return [0,0,a.w,a.h];
+  }
+  function camOf(st){
+    const r=rectOf(st);
+    const pad = st.fit?18:34;
+    const s=Math.min((VIEW.w-pad*2)/r[2],(VIEW.h-pad*2)/r[3]);
+    return {cx:r[0]+r[2]/2, cy:r[1]+r[3]/2, s:s};
+  }
+  const mix=(a,b,t)=>({cx:lerp(a.cx,b.cx,t),cy:lerp(a.cy,b.cy,t),s:lerp(a.s,b.s,t)});
+
+  /* ---------- 文本 ---------- */
+  let lastTxt='';
+  function setText(s){
+    const key=s.id; if(key===lastTxt) return; lastTxt=key;
+    if(s.kind==='title'){
+      $('tBig').textContent=s.big; $('tSub').textContent=s.sub; $('tNote').textContent=s.note;
+      return;
+    }
+    $('chap').textContent=s.chap||'';
+    $('ttl').textContent=s.title||'';
+    $('lines').innerHTML=(s.lines||[]).map(l=>`<div>${l}</div>`).join('');
+    const ci=CHAPS.indexOf(s.chap);
+    $('steps').innerHTML=CHAPS.map((c,i)=>`<i class="${i===ci?'on':(i<ci?'done':'')}"></i>`).join('');
+    $('stepTx').textContent = ci>=0 ? `${String(ci+1).padStart(2,'0')} / 08` : '';
+  }
+
+  /* ---------- 逐帧 ---------- */
+  function seek(T){
+    let i=0; while(i<S.length-1 && T>=S[i].t1) i++;
+    const s=S[i], local=T-s.t0, prev=S[i-1];
+    setText(s);
+    $('prog').style.width=(T/DUR*1920).toFixed(1)+'px';
+
+    const isTitle = s.kind==='title';
+    const isMenu = s.kind==='menu';
+    const isToast = s.kind==='toast';
+    const isPanel = !isTitle && !isMenu && !isToast;
+
+    /* 标题卡 */
+    const tOp = isTitle ? tw(local,0.0,0.5)*(1-tw(local,s.dur-0.45,s.dur-0.05)) : 0;
+    $('title').style.opacity=tOp.toFixed(3);
+    if(isTitle){
+      $('tBig').style.transform=`translate3d(0,${lerp(18,0,tw(local,0,0.7)).toFixed(1)}px,0)`;
+      $('tSub').style.opacity=tw(local,0.25,0.85).toFixed(3);
+      $('tLine').style.transform=`scaleX(${tw(local,0.45,1.15).toFixed(4)})`;
+      $('tNote').style.opacity=tw(local,0.75,1.45).toFixed(3);
+    }
+
+    /* 右栏文字 */
+    const cOp = (isPanel||isMenu||isToast) ? tw(local,0.18,0.62)*(1-tw(local,s.dur-0.36,s.dur-0.06)) : 0;
+    $('col').style.opacity=cOp.toFixed(3);
+    $('col').style.transform=`translate3d(0,${lerp(16,0,tw(local,0.18,0.70)).toFixed(1)}px,0)`;
+    $('rule').style.transform=`scaleX(${tw(local,0.30,0.95).toFixed(4)})`;
+    $('steps').style.opacity=(cOp*0.9).toFixed(3);
+    $('stepTx').style.opacity=(cOp*0.9).toFixed(3);
+
+    /* 菜单栏条 / 弹窗 */
+    const mbOp = (isMenu||isToast) ? tw(local,0.05,0.45)*(1-tw(local,s.dur-0.35,s.dur-0.05)) : 0;
+    $('mb').style.opacity=mbOp.toFixed(3);
+    if(isMenu){
+      const st=stateOf(s,local);
+      const a=A[st.asset];
+      const sc = 6.0;
+      const w=a.w*sc, h=a.h*sc;
+      const x = 50+940-48-w, y = 416+(220-h)/2;
+      mbItem.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scale(${sc})`;
+      mbItem.style.opacity=mbOp.toFixed(3);
+      Object.keys(POOL).forEach(k=>{ if(k.startsWith('status_')) POOL[k].style.opacity = (k===st.asset?1:0); });
+      const fade = st.sw ? tw(local,st.sw.at,st.sw.at+0.30) : 1;
+      if(st.sw) mbItem.style.opacity=(mbOp*fade).toFixed(3);
+    } else if(isToast){
+      const a=A[s.item], sc=5.0;
+      const w=a.w*sc, h=a.h*sc;
+      const x = 50+940-48-w, y = 416+(220-h)/2;
+      mbItem.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scale(${sc})`;
+      mbItem.style.opacity=mbOp.toFixed(3);
+      Object.keys(POOL).forEach(k=>{ if(k.startsWith('status_')) POOL[k].style.opacity=(k===s.item?1:0); });
+      POOL['toast'].style.opacity='1';
+      const ta=A.toast, tsc=2.55;
+      const tw_=ta.w*tsc, th_=ta.h*tsc;
+      const tx = 50+940-48-tw_+22, ty = 416+220+18;
+      const slide=tw(local,0.35,1.05,easeOut);
+      toastBox.style.transform=`translate3d(${tx.toFixed(1)}px,${(ty+lerp(-26,0,slide)).toFixed(1)}px,0) scale(${tsc})`;
+      toastBox.style.opacity=(mbOp*slide).toFixed(3);
+    } else {
+      mbItem.style.opacity='0'; toastBox.style.opacity='0';
+      Object.keys(POOL).forEach(k=>{ if(k.startsWith('status_')||k==='toast') POOL[k].style.opacity='0'; });
+    }
+
+    /* 面板镜头 */
+    if(isPanel){
+      const st=stateOf(s,local);
+      let target=camOf(st);
+      if(s.swap && local < s.swap.at && s.swap.rect){
+        // 章节首镜：切换前保持上一镜的取景
+        const pre={asset:s.asset,rect:s.rect,card:s.card,fit:s.fit};
+        target=mix(camOf(pre),camOf({asset:s.swap.asset,rect:s.swap.rect,card:s.swap.card,fit:false}),
+                   tw(local,s.swap.at,s.swap.at+0.75,easeInOut));
+      } else if(s.swap2 && local>=s.swap2.at){
+        const pre={asset:s.swap?s.swap.asset:s.asset,rect:s.swap?s.swap.rect:s.rect,card:s.swap?s.swap.card:s.card,fit:false};
+        const mid=mix(camOf(pre),camOf({asset:s.swap2.asset,rect:s.swap2.rect,card:s.swap2.card,fit:false}),
+                      tw(local,s.swap2.at,s.swap2.at+0.6,easeInOut));
+        target = s.swap && local < s.swap.at+0.75 ? target : mid;
+      }
+      if(s.rect2){
+        const a1=camOf({asset:st.asset,rect:s.rect}), a2=camOf({asset:st.asset,rect:s.rect2});
+        target=mix(a1,a2,tw(local,0.7,s.dur-0.5,easeInOut));
+      }
+      const prevSt = prev ? stateOf(prev, prev.dur-1e-3) : null;
+      const camPrev = prevSt ? camOf(prevSt) : target;
+      const move = s.enter==='pop' ? 0.001 : (s.move||0.9);
+      let cam = mix(camPrev, target, tw(local,0,move,easeInOut));
+      cam.s *= 1 + 0.022*(local/s.dur);           // 缓慢推近
+      if(s.enter==='pop'){
+        const p=tw(local,0.15,0.95,easeOut);
+        cam.s*=lerp(0.94,1,p);
+        panel.style.opacity=p.toFixed(3);
+      } else panel.style.opacity='1';
+      const tx=VIEW.cx-cam.cx*cam.s, ty=VIEW.cy-cam.cy*cam.s;
+      panel.style.transform=`translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${cam.s.toFixed(4)})`;
+
+      /* 图片交叉淡入 */
+      const before = st.sw ? (s.swap2 && st.sw===s.swap2 && s.swap ? s.swap.asset : s.asset)
+                           : (prevSt?prevSt.asset:null);
+      const fadeT = st.sw ? local-st.sw.at : local;
+      // 切页签/悬停展开：先淡出旧图再淡入新图，避免两页半透明叠成重影
+      const fOut = st.sw ? tw(fadeT,0,0.12) : 1;
+      const fIn  = st.sw ? tw(fadeT,0.05,0.30) : 1;
+      Object.keys(POOL).forEach(k=>{
+        if(k.startsWith('status_')||k==='toast') return;
+        let op=0;
+        if(k===st.asset) op=fIn;
+        else if(k===before && st.sw) op=1-fOut;
+        POOL[k].style.opacity=op.toFixed(3);
+      });
+
+      /* 高亮框 */
+      const r=rectOf(st);
+      const hlOp = s.hl ? tw(local,0.55,1.0)*(1-tw(local,s.dur-0.40,s.dur-0.10)) : 0;
+      const hx=VIEW.cx+(r[0]-cam.cx)*cam.s, hy=VIEW.cy+(r[1]-cam.cy)*cam.s;
+      const hl=$('hl');
+      hl.style.left=hx.toFixed(1)+'px'; hl.style.top=hy.toFixed(1)+'px';
+      hl.style.width=(r[2]*cam.s).toFixed(1)+'px'; hl.style.height=(r[3]*cam.s).toFixed(1)+'px';
+      hl.style.opacity=hlOp.toFixed(3);
+
+      /* 指针 */
+      const cur=$('cur'), rip=$('rip');
+      let curOp=0, cx=0, cy=0;
+      const tgt = s.cursor ? s.cursor.to : (s.swap && s.swap.click ? TAB(s.swap.tab) : null);
+      if(tgt){
+        const arrive = (s.swap? s.swap.at : 1.2) - 0.18;
+        const p=tw(local,0.15,arrive,easeInOut);
+        const sx=VIEW.cx+(tgt[0]-cam.cx)*cam.s, sy=VIEW.cy+(tgt[1]-cam.cy)*cam.s;
+        cx=lerp(880, sx, p); cy=lerp(880, sy, p);
+        curOp=tw(local,0.10,0.35)*(1-tw(local,s.dur-0.35,s.dur-0.10));
+        cur.style.transform=`translate3d(${cx.toFixed(1)}px,${cy.toFixed(1)}px,0)`;
+      }
+      cur.style.opacity=curOp.toFixed(3);
+      if(s.swap && s.swap.click){
+        const rp=tw(local,s.swap.at-0.16,s.swap.at+0.30,easeOut);
+        rip.style.transform=`translate3d(${cx.toFixed(1)}px,${cy.toFixed(1)}px,0) scale(${lerp(0.35,1.25,rp).toFixed(3)})`;
+        rip.style.opacity=(rp>0&&rp<1?(1-rp)*0.9:0).toFixed(3);
+      } else rip.style.opacity='0';
+    } else {
+      panel.style.opacity='0';
+      $('hl').style.opacity='0';
+      $('cur').style.opacity='0';
+      $('rip').style.opacity='0';
+    }
+  }
+
+  window.__seek=function(t){ seek(Math.max(0,Math.min(DUR-1e-4,t))); };
+  window.__duration=DUR;
+  window.__ready=(async function(){
+    const imgs=[...document.images];
+    await Promise.all(imgs.map(im=>im.decode?im.decode().catch(()=>{}):Promise.resolve()));
+    seek(0);
+    return true;
+  })();
+  const q=new URLSearchParams(location.search);
+  if(q.has('t')){ window.__ready.then(()=>seek(parseFloat(q.get('t')))); }
+  else if(!q.has('capture')){
+    window.__ready.then(()=>{ const t0=performance.now();
+      (function loop(){ const t=((performance.now()-t0)/1000)%DUR; seek(t); requestAnimationFrame(loop); })(); });
+  }
+})();
+</script>
+</body>
+</html>

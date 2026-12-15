@@ -28,6 +28,12 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--history-selftest") == 0) return MGMainHistorySelfTest();
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
             if (strcmp(argv[i], "--update-check") == 0) return MGUpdateCheckCLI();
+            if (strcmp(argv[i], "--fan-probe") == 0) {
+                return MGFanProbeCLI((i + 1 < argc) ? atoi(argv[i + 1]) : 10);
+            }
+            if (strcmp(argv[i], "--fan-report") == 0) {
+                return MGFanReportCLI((i + 1 < argc && argv[i + 1][0] != '-') ? argv[i + 1] : NULL);
+            }
             if ((strcmp(argv[i], "--export") == 0 || strcmp(argv[i], "--export-json") == 0)
                 && i + 1 < argc) {
                 return MGMainHistoryExport(argv[i + 1], strcmp(argv[i], "--export-json") == 0);

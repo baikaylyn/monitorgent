@@ -1,0 +1,369 @@
+//
+//  MGFanControl.m
+//  MonitorGent
+//
+//  风扇调速逻辑层。设计上是「三档落地」的第一档：所有能离线算的都算完、能测的都测完，
+//  真正写 SMC 的执行层留空，等有风扇的机器接进来再补。
+//
+
+#import "MGFanControl.h"
+#import <math.h>
+
+static NSString *const kMGFanModeKey        = @"MGFanMode";
+static NSString *const kMGFanManualPctKey   = @"MGFanManualPercent";
+static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
+
+@implementation MGFanControl
+
++ (instancetype)shared {
+    static MGFanControl *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[MGFanControl alloc] init]; });
+    return shared;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        _mode = (MGFanMode)[d integerForKey:kMGFanModeKey];
+        _manualPercent = [d objectForKey:kMGFanManualPctKey] ? [d doubleForKey:kMGFanManualPctKey] : 50.0;
+        if (_manualPercent < 0 || _manualPercent > 100) _manualPercent = 50.0;
+    }
+    return self;
+}
+
+/// 执行层（root helper + 写 SMC）还没做，所以恒为 NO。
+/// 这个值一旦变成 YES，界面上的「只读」字样必须同步改掉——它是一切 UI 的前置判断。
+- (BOOL)executorAvailable { return NO; }
+
+- (BOOL)experimentalEnabled {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kMGFanExperimentKey];
+}
+
+- (void)setMode:(MGFanMode)mode {
+    _mode = mode;
+    [[NSUserDefaults standardUserDefaults] setInteger:mode forKey:kMGFanModeKey];
+}
+
+- (void)setManualPercent:(double)manualPercent {
+    _manualPercent = [MGFanControl clampPercent:manualPercent];
+    [[NSUserDefaults standardUserDefaults] setDouble:_manualPercent forKey:kMGFanManualPctKey];
+}
+
+#pragma mark - 纯计算
+
++ (NSArray<NSValue *> *)defaultCurve {
+    // 保守起点：50°C 才开始转，95°C 全速。宁可吵一点，也不要在用户不知情时压低散热。
+    MGFanCurvePoint pts[] = {
+        {50.0,   0.0},
+        {60.0,  25.0},
+        {75.0,  55.0},
+        {88.0,  85.0},
+        {95.0, 100.0},
+    };
+    NSMutableArray *arr = [NSMutableArray array];
+    for (size_t i = 0; i < sizeof(pts) / sizeof(pts[0]); i++) {
+        [arr addObject:[NSValue valueWithBytes:&pts[i] objCType:@encode(MGFanCurvePoint)]];
+    }
+    return arr;
+}
+
++ (double)clampPercent:(double)percent {
+    if (isnan(percent)) return 0;
+    return MAX(0.0, MIN(100.0, percent));
+}
+
++ (double)percentForTemperature:(double)tempC curve:(NSArray<NSValue *> *)curve {
+    if (isnan(tempC) || curve.count == 0) return 0;
+
+    NSMutableArray<NSValue *> *sorted = [curve mutableCopy];
+    [sorted sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+        MGFanCurvePoint pa, pb;
+        [a getValue:&pa size:sizeof(pa)];
+        [b getValue:&pb size:sizeof(pb)];
+        if (pa.temp < pb.temp) return NSOrderedAscending;
+        if (pa.temp > pb.temp) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+
+    MGFanCurvePoint first, last;
+    [sorted.firstObject getValue:&first size:sizeof(first)];
+    [sorted.lastObject getValue:&last size:sizeof(last)];
+    if (tempC <= first.temp) return [MGFanControl clampPercent:first.percent];
+    if (tempC >= last.temp)  return [MGFanControl clampPercent:last.percent];
+
+    for (NSUInteger i = 0; i + 1 < sorted.count; i++) {
+        MGFanCurvePoint a, b;
+        [sorted[i] getValue:&a size:sizeof(a)];
+        [sorted[i + 1] getValue:&b size:sizeof(b)];
+        if (tempC >= a.temp && tempC <= b.temp) {
+            double span = b.temp - a.temp;
+            if (span <= 0) return [MGFanControl clampPercent:b.percent];
+            double k = (tempC - a.temp) / span;
+            return [MGFanControl clampPercent:a.percent + (b.percent - a.percent) * k];
+        }
+    }
+    return [MGFanControl clampPercent:last.percent];
+}
+
++ (double)rpmForPercent:(double)percent minRPM:(double)minRPM maxRPM:(double)maxRPM {
+    double p = [MGFanControl clampPercent:percent];
+    if (isnan(minRPM) || isnan(maxRPM) || maxRPM <= minRPM) return NAN;
+    double rpm = minRPM + (maxRPM - minRPM) * (p / 100.0);
+    return MAX(minRPM, MIN(maxRPM, rpm));
+}
+
+- (double)targetRPMForFan:(int)index snapshot:(MGSnapshot *)snapshot curveTemp:(double)tempC {
+    if (!snapshot || index < 0 || index >= snapshot.fans.count) return NAN;
+    MGFan fan = snapshot.fans.fan[index];
+
+    double percent = 0;
+    switch (self.mode) {
+        case MGFanModeManual:
+            percent = [MGFanControl clampPercent:self.manualPercent];
+            break;
+        case MGFanModeCurve:
+            percent = [MGFanControl percentForTemperature:tempC
+                                                    curve:[MGFanControl defaultCurve]];
+            break;
+        case MGFanModeAuto:
+        default:
+            // 系统自动：不做任何计算，交还给 SMC 自己
+            return NAN;
+    }
+    return [MGFanControl rpmForPercent:percent minRPM:fan.minRPM maxRPM:fan.maxRPM];
+}
+
+- (NSString *)dryRunLineForFan:(int)index snapshot:(MGSnapshot *)snapshot curveTemp:(double)tempC {
+    double target = [self targetRPMForFan:index snapshot:snapshot curveTemp:tempC];
+    if (isnan(target)) {
+        return [NSString stringWithFormat:@"[dry-run] F%dMd → 0（系统自动，不写）", index];
+    }
+    return [NSString stringWithFormat:@"[dry-run] 将会写 F%dTg = %.0f rpm（模式 %ld，输入温度 %.1f°C）",
+            index, target, (long)self.mode, tempC];
+}
+
+#pragma mark - 诊断报告
+
++ (NSString *)diagnosticReportForSnapshot:(MGSnapshot *)snapshot
+                                   model:(NSString *)model
+                                    chip:(NSString *)chip {
+    NSMutableString *out = [NSMutableString string];
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    NSString *ver = [[NSBundle mainBundle] infoDictionary][@"CFBundleShortVersionString"] ?: @"dev";
+
+    [out appendString:@"MonitorGent 风扇诊断报告\n"];
+    [out appendFormat:@"生成时间   %@\n", [fmt stringFromDate:[NSDate date]]];
+    [out appendFormat:@"App 版本   %@\n", ver];
+    [out appendFormat:@"机型       %@\n", model.length ? model : @"—"];
+    [out appendFormat:@"芯片       %@\n", chip.length ? chip : @"—"];
+    [out appendFormat:@"系统       %@\n", NSProcessInfo.processInfo.operatingSystemVersionString];
+    [out appendString:@"\n"];
+
+    const MGFans f = snapshot.fans;
+    [out appendFormat:@"FNum = %d\n", f.count];
+
+    if (f.count <= 0) {
+        [out appendString:@"\n结论：这台机器没有风扇（FNum 读为 0），不需要调速功能。\n"];
+    } else {
+        [out appendString:@"\n逐台风扇（SMC 原始读数）：\n"];
+        for (int i = 0; i < f.count; i++) {
+            MGFan fan = f.fan[i];
+            [out appendFormat:@"  风扇 %d\n", i + 1];
+            [out appendFormat:@"    F%dAc（当前） %@\n", i, [self rpmText:fan.actualRPM]];
+            [out appendFormat:@"    F%dMn（下限） %@\n", i, [self rpmText:fan.minRPM]];
+            [out appendFormat:@"    F%dMx（上限） %@\n", i, [self rpmText:fan.maxRPM]];
+            [out appendFormat:@"    F%dTg（目标） %@\n", i, [self rpmText:fan.targetRPM]];
+            [out appendFormat:@"    F%dMd（模式） %@\n", i,
+                (fan.hwMode < 0) ? @"读不到" : [NSString stringWithFormat:@"%d（%@）", fan.hwMode,
+                    fan.hwMode == 1 ? @"已被接管" : @"系统自动"]];
+        }
+
+        [out appendString:@"\n温度（供曲线参考）：\n"];
+        [out appendFormat:@"  CPU-P     %@\n", [self tempText:snapshot.temps.cpuP]];
+        [out appendFormat:@"  CPU-E     %@\n", [self tempText:snapshot.temps.cpuE]];
+        [out appendFormat:@"  GPU       %@\n", [self tempText:snapshot.temps.gpu]];
+        [out appendFormat:@"  整机功耗  %@\n", isnan(snapshot.power.systemLoadW)
+            ? @"—" : [NSString stringWithFormat:@"%.2f W", snapshot.power.systemLoadW]];
+
+        [out appendString:@"\n判读提示：\n"];
+        [out appendString:@"  · F*Mn / F*Mx 是该风扇允许写入的物理范围，写超出会被 SMC 拒绝\n"];
+        [out appendString:@"  · F*Md = 0 表示系统在管；= 1 表示已有工具接管，装我们的组件前应先让它退出\n"];
+        [out appendString:@"  · F*Ac 与 F*Tg 通常很接近（差几十转），若相差很大说明正在变速过程中\n"];
+    }
+
+    [out appendString:@"\n—— 这份报告只读 SMC，不写任何键。\n"];
+    return out;
+}
+
++ (NSString *)rpmText:(double)v {
+    return isnan(v) ? @"读不到" : [NSString stringWithFormat:@"%.0f RPM", v];
+}
+
++ (NSString *)tempText:(double)v {
+    return isnan(v) ? @"读不到" : [NSString stringWithFormat:@"%.1f °C", v];
+}
+
+#pragma mark - 自检
+
++ (BOOL)runSelfTest {
+    BOOL ok = YES;
+    printf("[风扇调速逻辑]\n");
+
+    // 钳制
+    if ([self clampPercent:-5] != 0 || [self clampPercent:105] != 100) {
+        printf("  ✗ 百分比钳制\n"); ok = NO;
+    }
+    // 百分比 → RPM，且必须落在物理范围内
+    if (fabs([self rpmForPercent:50 minRPM:1200 maxRPM:6800] - 4000) > 0.5) {
+        printf("  ✗ 50%% 应等于 4000 RPM\n"); ok = NO;
+    }
+    if ([self rpmForPercent:0 minRPM:1200 maxRPM:6800] != 1200 ||
+        [self rpmForPercent:100 minRPM:1200 maxRPM:6800] != 6800) {
+        printf("  ✗ 端点 RPM\n"); ok = NO;
+    }
+    if (!isnan([self rpmForPercent:50 minRPM:NAN maxRPM:6800])) {
+        printf("  ✗ 量程不可用时应返回 NAN\n"); ok = NO;
+    }
+
+    // 曲线插值：端点、中点、越界
+    NSArray *curve = [self defaultCurve];
+    if (fabs([self percentForTemperature:50 curve:curve] - 0) > 0.01 ||
+        fabs([self percentForTemperature:95 curve:curve] - 100) > 0.01) {
+        printf("  ✗ 曲线端点\n"); ok = NO;
+    }
+    if (fabs([self percentForTemperature:40 curve:curve] - 0) > 0.01 ||
+        fabs([self percentForTemperature:120 curve:curve] - 100) > 0.01) {
+        printf("  ✗ 曲线越界应取端点\n"); ok = NO;
+    }
+    // 60°C 落在 (50,0)–(60,25) 之间，应正好 25
+    if (fabs([self percentForTemperature:60 curve:curve] - 25) > 0.01) {
+        printf("  ✗ 60°C 应为 25%%（实际 %.2f）\n", [self percentForTemperature:60 curve:curve]);
+        ok = NO;
+    }
+    // 单调性：温度升，百分比不能降
+    double prev = -1;
+    for (double t = 30; t <= 110; t += 1.0) {
+        double p = [self percentForTemperature:t curve:curve];
+        if (p < prev - 0.001) { printf("  ✗ 曲线在 %.0f°C 处不单调\n", t); ok = NO; break; }
+        prev = p;
+    }
+    // 曲线必须钳在 0–100
+    for (double t = -10; t <= 150; t += 5.0) {
+        double p = [self percentForTemperature:t curve:curve];
+        if (p < 0 || p > 100) { printf("  ✗ 曲线输出越界 %.1f\n", p); ok = NO; break; }
+    }
+
+    // 执行层必须还没接上——接上却忘了改 UI 会很糟糕，这里做个提醒
+    if ([self shared].executorAvailable) {
+        printf("  ! 执行层可用：请确认界面已不再是「只读」\n");
+    }
+
+    if (ok) printf("  ✓ 钳制 / 曲线插值 / 单调性 / 端点 全部通过\n");
+    return ok;
+}
+
+@end
+
+#pragma mark - 诊断采集
+
+@implementation MGFanProbe {
+    NSFileHandle *_handle;
+    NSDateFormatter *_fmt;
+    NSTimer *_stopTimer;
+}
+
++ (instancetype)shared {
+    static MGFanProbe *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[MGFanProbe alloc] init]; });
+    return shared;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _fmt = [[NSDateFormatter alloc] init];
+        _fmt.dateFormat = @"HH:mm:ss.SSS";
+        _directory = [NSHomeDirectory() stringByAppendingPathComponent:
+                      @"Library/Application Support/MonitorGent/fan-probe"];
+    }
+    return self;
+}
+
+- (void)startRecording:(NSTimeInterval)seconds {
+    if (_handle) [self stopRecording];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:_directory withIntermediateDirectories:YES attributes:nil error:NULL];
+
+    NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
+    stamp.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *name = [NSString stringWithFormat:@"fan-probe-%@.csv", [stamp stringFromDate:[NSDate date]]];
+    NSString *path = [_directory stringByAppendingPathComponent:name];
+
+    [fm createFileAtPath:path contents:nil attributes:nil];
+    _handle = [NSFileHandle fileHandleForWritingAtPath:path];
+    _currentPath = path;
+
+    NSString *header = @"time,FNum,F0Ac,F0Mn,F0Mx,F0Tg,F0Md,F1Ac,F1Mn,F1Mx,F1Tg,F1Md,"
+                        "cpuP,cpuE,gpu,sysW,socW,cpuPct,gpuPct\n";
+    [_handle writeData:[header dataUsingEncoding:NSUTF8StringEncoding]];
+    _recording = YES;
+
+    printf("[fan-probe] 开始记录 → %s\n", path.UTF8String);
+    if (seconds > 0) {
+        _stopTimer = [NSTimer scheduledTimerWithTimeInterval:seconds repeats:NO block:^(NSTimer *t) {
+            [self stopRecording];
+        }];
+    }
+}
+
+- (void)stopRecording {
+    if (_stopTimer) { [_stopTimer invalidate]; _stopTimer = nil; }
+    if (!_handle) return;
+    [_handle closeFile];
+    _handle = nil;
+    _recording = NO;
+    printf("[fan-probe] 记录结束 → %s\n", _currentPath.UTF8String ?: "-");
+}
+
+- (void)appendSnapshot:(MGSnapshot *)s {
+    if (!_handle || !s) return;
+    const MGFans f = s.fans;
+    double ac[2] = {NAN, NAN}, mn[2] = {NAN, NAN}, mx[2] = {NAN, NAN}, tg[2] = {NAN, NAN};
+    int md[2] = {-1, -1};
+    for (int i = 0; i < f.count && i < 2; i++) {
+        ac[i] = f.fan[i].actualRPM; mn[i] = f.fan[i].minRPM;
+        mx[i] = f.fan[i].maxRPM;    tg[i] = f.fan[i].targetRPM;
+        md[i] = f.fan[i].hwMode;
+    }
+    NSString *num = @"%.1f";
+    NSMutableString *row = [NSMutableString string];
+    [row appendFormat:@"%@,%d", [_fmt stringFromDate:[NSDate date]], f.count];
+    double vals[8] = {ac[0], mn[0], mx[0], tg[0], ac[1], mn[1], mx[1], tg[1]};
+    for (int i = 0; i < 4; i++) [row appendFormat:@",%@", isnan(vals[i]) ? @"" : [NSString stringWithFormat:num, vals[i]]];
+    [row appendFormat:@",%d", md[0]];
+    for (int i = 4; i < 8; i++) [row appendFormat:@",%@", isnan(vals[i]) ? @"" : [NSString stringWithFormat:num, vals[i]]];
+    [row appendFormat:@",%d", md[1]];
+    [row appendFormat:@",%@", isnan(s.temps.cpuP) ? @"" : [NSString stringWithFormat:@"%.1f", s.temps.cpuP]];
+    [row appendFormat:@",%@", isnan(s.temps.cpuE) ? @"" : [NSString stringWithFormat:@"%.1f", s.temps.cpuE]];
+    [row appendFormat:@",%@", isnan(s.temps.gpu) ? @"" : [NSString stringWithFormat:@"%.1f", s.temps.gpu]];
+    [row appendFormat:@",%@", isnan(s.power.systemLoadW) ? @"" : [NSString stringWithFormat:@"%.2f", s.power.systemLoadW]];
+    [row appendFormat:@",%@", isnan(s.power.socW) ? @"" : [NSString stringWithFormat:@"%.2f", s.power.socW]];
+    [row appendFormat:@",%.0f,%.0f\n", s.cpu.total * 100.0, (s.gpuUtil < 0 ? 0 : s.gpuUtil * 100.0)];
+    [_handle writeData:[row dataUsingEncoding:NSUTF8StringEncoding]];
+}
+
+- (NSArray<NSString *> *)recordedFiles {
+    NSArray *items = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory error:NULL];
+    NSMutableArray *csv = [NSMutableArray array];
+    for (NSString *n in items) {
+        if ([n.pathExtension.lowercaseString isEqualToString:@"csv"]) [csv addObject:n];
+    }
+    return [csv sortedArrayUsingSelector:@selector(compare:)];
+}
+
+@end

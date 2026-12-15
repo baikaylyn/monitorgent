@@ -8,6 +8,7 @@
 #import "MGStatusIcon.h"
 #import "MGProcWatch.h"
 #import "MGUpdate.h"
+#import "MGFanControl.h"
 #import "MGAnomalyToast.h"
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
@@ -624,6 +625,8 @@ static const CGFloat kMGStatusIconSize = 16;
     while (_diskReadHistory.count > histCap) [_diskReadHistory removeObjectAtIndex:0];
     while (_diskWriteHistory.count > histCap)[_diskWriteHistory removeObjectAtIndex:0];
 
+    [[MGFanProbe shared] appendSnapshot:snapshot];
+
     [self attachProcessIcons:snapshot];
 
     [self autoHidePagesForThisMachine:snapshot];
@@ -841,6 +844,53 @@ static const CGFloat kMGStatusIconSize = 16;
     }
 }
 
+#pragma mark - 风扇诊断（只读，给测试者）
+
+- (void)exportFanReport:(NSMenuItem *)sender {
+    if (!_lastSnapshot) return;
+    NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
+    stamp.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *name = [NSString stringWithFormat:@"MonitorGent-风扇诊断-%@.txt",
+                      [stamp stringFromDate:[NSDate date]]];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:
+                      [@"Desktop" stringByAppendingPathComponent:name]];
+
+    NSString *report = [MGFanControl diagnosticReportForSnapshot:_lastSnapshot
+                                                           model:_lastSnapshot.modelIdentifier
+                                                            chip:_lastSnapshot.chipName];
+    NSError *err = nil;
+    if (![report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]) {
+        NSAlert *a = [[NSAlert alloc] init];
+        a.messageText = @"诊断报告没写成";
+        a.informativeText = err.localizedDescription ?: @"未知原因";
+        [a addButtonWithTitle:@"好"];
+        [a runModal];
+        return;
+    }
+    [[NSWorkspace sharedWorkspace] selectFile:path inFileViewerRootedAtPath:@""];
+}
+
+- (void)toggleFanProbe:(NSMenuItem *)sender {
+    MGFanProbe *probe = [MGFanProbe shared];
+    if (probe.isRecording) {
+        [probe stopRecording];
+        NSAlert *a = [[NSAlert alloc] init];
+        a.messageText = @"已停止记录";
+        a.informativeText = probe.currentPath ?: @"";
+        [a addButtonWithTitle:@"好"];
+        [a runModal];
+    } else {
+        [probe startRecording:300];
+    }
+}
+
+- (void)openFanProbeDirectory:(NSMenuItem *)sender {
+    NSString *dir = [MGFanProbe shared].directory;
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                             withIntermediateDirectories:YES attributes:nil error:NULL];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:dir]];
+}
+
 #pragma mark - 页签显示（右键自定义）
 
 /// 当前要显示的页（至少一页）
@@ -992,6 +1042,36 @@ static const CGFloat kMGStatusIconSize = 16;
     }
     intervalRoot.submenu = intervalMenu;
     [menu addItem:intervalRoot];
+
+    // 风扇诊断（只有真装了风扇的机器才出现）：给测试者导数据用，全部只读
+    if (_lastSnapshot && _lastSnapshot.fans.count > 0) {
+        NSMenuItem *fanRoot = [[NSMenuItem alloc] initWithTitle:@"风扇诊断" action:nil keyEquivalent:@""];
+        NSMenu *fanMenu = [[NSMenu alloc] init];
+
+        NSMenuItem *dump = [[NSMenuItem alloc] initWithTitle:@"导出诊断报告…"
+                                                      action:@selector(exportFanReport:)
+                                               keyEquivalent:@""];
+        dump.target = self;
+        dump.toolTip = @"把 FNum 与每台风扇的 Ac/Mn/Mx/Tg/Md 写成文本文件，放桌面。只读，不写 SMC。";
+        [fanMenu addItem:dump];
+
+        BOOL rec = [MGFanProbe shared].isRecording;
+        NSMenuItem *probe = [[NSMenuItem alloc] initWithTitle:(rec ? @"停止记录" : @"记录 5 分钟…")
+                                                       action:@selector(toggleFanProbe:)
+                                                keyEquivalent:@""];
+        probe.target = self;
+        probe.toolTip = @"按秒记录转速/温度/功耗成 CSV，跑几分钟发回来就能看出跟随关系。";
+        [fanMenu addItem:probe];
+
+        NSMenuItem *openDir = [[NSMenuItem alloc] initWithTitle:@"打开记录目录"
+                                                         action:@selector(openFanProbeDirectory:)
+                                                  keyEquivalent:@""];
+        openDir.target = self;
+        [fanMenu addItem:openDir];
+
+        fanRoot.submenu = fanMenu;
+        [menu addItem:fanRoot];
+    }
 
     // 显示的页面：台式机用不上电池，关掉之后页签会重新平分宽度
     NSMenuItem *pagesRoot = [[NSMenuItem alloc] initWithTitle:@"显示的页面" action:nil keyEquivalent:@""];

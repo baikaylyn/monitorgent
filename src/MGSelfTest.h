@@ -42,6 +42,12 @@ int MGMainHoverTest(void);
 
 /// 历史库 / 降频判断 / 告警三条新链路的自检（用临时库，不碰真实数据）。全部通过返回 0。
 int MGMainHistorySelfTest(void);
+/// --fan-probe <秒>：无界面跑一段风扇采集
+int MGFanProbeCLI(int seconds);
+
+/// --fan-report [路径]：只读风扇诊断，给有风扇的机器跑；返回 3 = 本机无风扇
+int MGFanReportCLI(const char *path);
+
 /// 页签可见性自检：无风扇机型不应出现「风扇」页
 BOOL MGRunPageVisibilitySelfTest(void);
 

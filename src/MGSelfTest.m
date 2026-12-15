@@ -4,6 +4,7 @@
 //
 
 #import "MGSelfTest.h"
+#import "MGFanControl.h"
 #import "MGFixture.h"
 #import "MGPanelViewInternal.h"
 #import "MGSampler.h"
@@ -197,9 +198,69 @@ int MGMainSelfTest(void) {
         BOOL updateOK = [MGUpdate runSelfTest];
         printf("\n");
         BOOL pagesOK = MGRunPageVisibilitySelfTest();
+        printf("\n");
+        BOOL fanCtlOK = [MGFanControl runSelfTest];
 
         printf("\n");
-        return (iconOK && procOK && toastOK && updateOK && pagesOK) ? 0 : 1;
+        return (iconOK && procOK && toastOK && updateOK && pagesOK && fanCtlOK) ? 0 : 1;
+    }
+}
+
+
+#pragma mark - 风扇诊断
+
+/// --fan-report [路径]：给有风扇的机器（例如朋友的 MacBook Pro）跑一次只读诊断。
+/// 不写 SMC，只把 FNum / F*Ac|Mn|Mx|Tg|Md 与温度原样打印出来，便于比对。
+int MGFanReportCLI(const char *path) {
+    @autoreleasepool {
+        MGSampler *sampler = [[MGSampler alloc] init];
+        [sampler sampleOnce];
+        // 能耗是差分算的，多走两轮才有值（风扇键是一次读取，不受影响）
+        [NSThread sleepForTimeInterval:0.6];
+        [sampler sampleOnce];
+        [NSThread sleepForTimeInterval:0.6];
+        MGSnapshot *snap = [sampler sampleOnce];
+
+        NSString *report = [MGFanControl diagnosticReportForSnapshot:snap
+                                                               model:snap.modelIdentifier
+                                                                chip:snap.chipName];
+        if (path && path[0]) {
+            NSError *err = nil;
+            BOOL ok = [report writeToFile:[NSString stringWithUTF8String:path]
+                               atomically:YES
+                                 encoding:NSUTF8StringEncoding
+                                    error:&err];
+            if (!ok) {
+                printf("写入失败：%s\n", err.localizedDescription.UTF8String ?: "未知原因");
+                return 2;
+            }
+            printf("风扇诊断已写入：%s\n", path);
+        } else {
+            printf("%s", report.UTF8String);
+        }
+        return snap.fans.count > 0 ? 0 : 3;   // 3 = 无风扇机型（预期结果，不是错误）
+    }
+}
+
+
+/// --fan-probe <秒> [csv路径]：无界面跑一段风扇采集，验证记录链路（也给测不出 GUI 的机器用）
+int MGFanProbeCLI(int seconds) {
+    @autoreleasepool {
+        if (seconds < 1) seconds = 5;
+        if (seconds > 3600) seconds = 3600;
+        MGSampler *sampler = [[MGSampler alloc] init];
+        MGFanProbe *probe = [MGFanProbe shared];
+        [probe startRecording:0];
+
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+        while ([deadline timeIntervalSinceNow] > 0) {
+            MGSnapshot *snap = [sampler sampleOnce];
+            [probe appendSnapshot:snap];
+            [NSThread sleepForTimeInterval:1.0];
+        }
+        [probe stopRecording];
+        printf("采集结束：%s\n", probe.currentPath.UTF8String ?: "-");
+        return 0;
     }
 }
 

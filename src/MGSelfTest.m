@@ -122,6 +122,17 @@ int MGMainSelfTest(void) {
             printf("  循环           %d / %d\n", s.battery.cycleCount, s.battery.designCycleCount);
         }
 
+        printf("\n[风扇]\n");
+        if (s.fans.count <= 0) {
+            printf("  无风扇（MacBook Air 等被动散热机型）：面板不会出现「风扇」页\n");
+        } else {
+            for (int i = 0; i < s.fans.count; i++) {
+                printf("  风扇 %d         %.0f RPM（量程 %.0f – %.0f，目标 %.0f，模式 %d）\n",
+                       i + 1, s.fans.fan[i].actualRPM, s.fans.fan[i].minRPM,
+                       s.fans.fan[i].maxRPM, s.fans.fan[i].targetRPM, s.fans.fan[i].hwMode);
+            }
+        }
+
         printf("\n[网络 / 磁盘]\n");
         printf("  本地 IP        %s\n", s.localIP.length ? s.localIP.UTF8String : "—");
         printf("  公网 IP        %s %s\n",
@@ -184,10 +195,45 @@ int MGMainSelfTest(void) {
         BOOL toastOK = [MGAnomalyToast runSelfTest];
         printf("\n");
         BOOL updateOK = [MGUpdate runSelfTest];
+        printf("\n");
+        BOOL pagesOK = MGRunPageVisibilitySelfTest();
 
         printf("\n");
-        return (iconOK && procOK && toastOK && updateOK) ? 0 : 1;
+        return (iconOK && procOK && toastOK && updateOK && pagesOK) ? 0 : 1;
     }
+}
+
+#pragma mark - 页签可见性自检
+
+/// 无风扇机型（MacBook Air）必须看不到「风扇」页；有风扇才加进来。
+/// 页序不能因为加了新页而错位——用户的隐藏页设置是按 MGPage 值存的。
+BOOL MGRunPageVisibilitySelfTest(void) {
+    BOOL ok = YES;
+    printf("[页签可见性]\n");
+
+    NSArray<NSNumber *> *noFan = MGDefaultPagesForFanCount(0);
+    NSArray<NSNumber *> *oneFan = MGDefaultPagesForFanCount(1);
+    BOOL hasFanInNoFan = [noFan containsObject:@(MGPageFan)];
+    BOOL hasFanInOne = [oneFan containsObject:@(MGPageFan)];
+    if (hasFanInNoFan) { printf("  ✗ 无风扇机型不该有「风扇」页\n"); ok = NO; }
+    if (!hasFanInOne)  { printf("  ✗ 有风扇机型缺「风扇」页\n"); ok = NO; }
+    if (noFan.count != MGPageCount - 1) {
+        printf("  ✗ 无风扇页数 %lu，期望 %ld\n", (unsigned long)noFan.count, (long)(MGPageCount - 1));
+        ok = NO;
+    }
+    // 原有六页的相对顺序不能被新增页打乱（隐藏页是按索引持久化的）
+    NSArray *expectPrefix = @[@(MGPageOverview), @(MGPageMemory), @(MGPageBattery),
+                              @(MGPageIO), @(MGPageSensors), @(MGPageHistory)];
+    for (NSUInteger i = 0; i < expectPrefix.count && i < oneFan.count; i++) {
+        if (![oneFan[i] isEqual:expectPrefix[i]]) {
+            printf("  ✗ 第 %lu 页应为 %ld，实际 %ld\n", (unsigned long)i,
+                   (long)[expectPrefix[i] integerValue], (long)[oneFan[i] integerValue]);
+            ok = NO;
+            break;
+        }
+    }
+    if (ok) printf("  ✓ 无风扇 6 页 / 有风扇 7 页，顺序不变\n");
+    return ok;
 }
 
 #pragma mark - 离屏渲染
@@ -390,6 +436,7 @@ int MGMainHoverTest(void) {
                               NSMakeRect(0, 0, [MGPanelView panelWidth], 900)];
         panel.glassEnabled = NO;
         panel.snapshot = snap;
+        panel.fanHistory = @[@(2400), @(2380), @(2500), @(2496)];
 
         NSSize base = [panel fittingSizeForSnapshot:snap];
         NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, base.width, base.height)
@@ -477,6 +524,32 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         panel.refreshText = @"1.0s";
         panel.page = (MGPage)page;
 
+        // 截图用：MG_FIXTURE_FAN="1" 或 "2" 造出台式机/多风扇的读数（真机无风扇无法出图）
+        int fixtureFans = 0;
+        const char *fanEnv = getenv("MG_FIXTURE_FAN");
+        if (fanEnv && fanEnv[0]) {
+            fixtureFans = atoi(fanEnv);
+            if (fixtureFans < 0) fixtureFans = 0;
+            if (fixtureFans > kMGMaxFans) fixtureFans = kMGMaxFans;
+        }
+        if (fixtureFans > 0) {
+            MGFans fs;
+            memset(&fs, 0, sizeof(fs));
+            fs.count = fixtureFans;
+            for (int i = 0; i < fixtureFans; i++) {
+                fs.fan[i].actualRPM = (fixtureFans == 1) ? 2496 : (1290 + i * 620);
+                fs.fan[i].minRPM = 1200;
+                fs.fan[i].maxRPM = 6800;
+                fs.fan[i].targetRPM = fs.fan[i].actualRPM + 24;
+                fs.fan[i].hwMode = 0;
+            }
+            snap.fans = fs;
+        }
+        panel.visiblePages = MGDefaultPagesForFanCount(fixtureFans);
+        if (fixtureFans > 0) {
+            panel.fanHistory = @[@2410, @2418, @2436, @2442, @2455, @2470, @2486, @2496];
+        }
+
         // 截图用：MG_FIXTURE_HIDDEN="2" 可以把指定页藏起来（演示「台式机不要电池页」）
         const char *hideEnv = getenv("MG_FIXTURE_HIDDEN");
         if (hideEnv && hideEnv[0]) {
@@ -485,7 +558,7 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
                 [hide addObject:@(s.intValue)];
             }
             NSMutableArray *vis = [NSMutableArray array];
-            for (NSNumber *n in MGAllPages()) {
+            for (NSNumber *n in MGDefaultPagesForFanCount(fixtureFans)) {
                 if (![hide containsObject:n]) [vis addObject:n];
             }
             panel.visiblePages = vis;

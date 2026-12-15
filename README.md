@@ -8,7 +8,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
-  <img alt="version" src="https://img.shields.io/badge/version-0.22.0-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.23.0-blue">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-brightgreen">
 </p>
 
@@ -19,6 +19,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ## 功能
 
 **菜单栏**
+- 风扇页（只读）：转速 + 量程 + 趋势 + 「谁在拉高转速」，无风扇机型自动不显示这一页（设计说明见 `docs/fan-page-design.md`）
 - 页签可自定义：右键「显示的页面」关掉用不上的页（台式机可直接关「电池」），页签自动重新平分宽度
 - 压力标记两种画法，右键「菜单栏标记」切换：**胶囊液柱（默认）** 或 **空心圆环**（12 点起顺时针扫过的进度弧，圆心留空，0% 只剩淡轨道）
 - 右边跟温度，例如 `◯ 47% ｜ 🌡 29.7°C`；两种画法读数、间距、降频红点位置一致，只换标记本身
@@ -118,7 +119,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 ## 下载
 
-到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.22.0.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
+到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.23.0.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
 
 ## 构建
 
@@ -132,7 +133,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --export /tmp/mg.csv      # 导出历史库为长表 CSV（--export-json 出 JSON）
 ```
 
-当前版本 **0.22.0（build 42）**，Bundle ID `com.wilkins.monitorgent`。
+当前版本 **0.23.0（build 43）**，Bundle ID `com.wilkins.monitorgent`。
 
 > 签名：默认使用 ad-hoc（`codesign -s -`）。想固定签名身份让自启与授权在重建后保留，
 > `export MONSIGN_ID="你的证书名"` 后再构建。

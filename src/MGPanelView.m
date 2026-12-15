@@ -29,8 +29,18 @@ NSString *MGPageTitle(MGPage page) {
         case MGPageIO:       return @"I/O";
         case MGPageSensors:  return @"传感器";
         case MGPageHistory:  return @"历史";
+        case MGPageFan:      return @"风扇";
         default:             return @"";
     }
+}
+
+NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
+    NSMutableArray *pages = [NSMutableArray array];
+    for (NSNumber *n in MGAllPages()) {
+        if (n.integerValue == MGPageFan && fanCount <= 0) continue;
+        [pages addObject:n];
+    }
+    return pages;
 }
 
 @implementation MGPanelView
@@ -40,6 +50,7 @@ NSString *MGPageTitle(MGPage page) {
     if (self) {
         _powerHistory = @[];
         _tempHistory = @[];
+        _fanHistory = @[];
         _memoryHistory = @[];
         _cpuUserHistory = @[];
         _cpuSystemHistory = @[];
@@ -52,7 +63,7 @@ NSString *MGPageTitle(MGPage page) {
         _updateTitle = @"检查更新";
         _updateNote = @"点一下检查是否有新版本";
         _page = MGPageOverview;
-        _visiblePages = MGAllPages();
+        _visiblePages = MGDefaultPagesForFanCount(0);
         _eased = [NSMutableDictionary dictionary];
         _cardRects = [NSMutableDictionary dictionary];
         _cardTints = [NSMutableDictionary dictionary];
@@ -904,6 +915,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         case MGPageIO:       y = [self layoutIOAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageSensors:  y = [self layoutSensorsAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageHistory:  y = [self layoutHistoryAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
+        case MGPageFan:      y = [self layoutFanAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         default: break;
     }
 

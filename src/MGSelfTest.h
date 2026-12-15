@@ -42,6 +42,8 @@ int MGMainHoverTest(void);
 
 /// 历史库 / 降频判断 / 告警三条新链路的自检（用临时库，不碰真实数据）。全部通过返回 0。
 int MGMainHistorySelfTest(void);
+/// 页签可见性自检：无风扇机型不应出现「风扇」页
+BOOL MGRunPageVisibilitySelfTest(void);
 
 /// 打一行真实历史库的摘要（样本数、时间跨度），排查「到底有没有在落盘」。
 int MGMainHistoryDump(void);

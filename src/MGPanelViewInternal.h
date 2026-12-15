@@ -113,6 +113,8 @@ MGMetric MGHistorySlotMetric(int slot, int idx);
                          s:(MGSnapshot *)s draw:(BOOL)draw;
 - (CGFloat)layoutHistoryAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                          s:(MGSnapshot *)s draw:(BOOL)draw;
+- (CGFloat)layoutFanAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
+                     s:(MGSnapshot *)s draw:(BOOL)draw;
 
 @end
 

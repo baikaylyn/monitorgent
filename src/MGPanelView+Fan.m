@@ -1,0 +1,297 @@
+//
+//  MGPanelView+Fan.m
+//  MonitorGent
+//
+//  风扇页（0.23.0 起，只读）。
+//
+//  设计取舍：
+//  · 主卡只回答「现在转多快、为什么转」——转速大字 + 量程位置 + 撞上的是哪个温度；
+//    不给一排参数，参数放悬停详情里（跟电池页、I/O 页的规矩一致）。
+//  · 「谁在拉高转速」单独一张卡：转速本身没有意义，有意义的是「它在为哪个热源加班」。
+//    这是本 App 跟纯风扇工具的区别——只监控、不讲故事的工具不会告诉你这一层。
+//  · 没装调速组件时摆一张说明卡，写明「只读，不写 SMC」；不做灰按钮假装能点。
+//  · 无风扇机型（FNum = 0）这一页根本不存在，由 MGDefaultPagesForFanCount() 挡掉。
+//
+
+#import "MGPanelViewInternal.h"
+
+@implementation MGPanelView (Fan)
+
+/// 0–100 的「散热压力」：拿当前温度对 45–95 °C 做映射，只为给热源条一个统一刻度
+static double MGFanHeatFrac(double t) {
+    if (isnan(t)) return 0;
+    double f = (t - 45.0) / (95.0 - 45.0);
+    return MAX(0.0, MIN(1.0, f));
+}
+
+- (CGFloat)layoutFanAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
+                     s:(MGSnapshot *)s draw:(BOOL)draw {
+    NSColor *primary   = [NSColor labelColor];
+    NSColor *secondary = MGSecondary();
+    NSColor *tertiary  = MGTertiary();
+
+    const MGFans fans = s.fans;
+
+    // 首个风扇在量程里的位置（0–1），主卡与热源卡文案共用
+    double fanFrac = 0;
+    if (fans.count > 0) {
+        double r0 = fans.fan[0].actualRPM, m0 = fans.fan[0].minRPM, x0r = fans.fan[0].maxRPM;
+        if (!isnan(r0) && !isnan(m0) && !isnan(x0r) && x0r > m0) {
+            fanFrac = MAX(0.0, MIN(1.0, (r0 - m0) / (x0r - m0)));
+        }
+    }
+
+    // 撞上的温度：取 CPU-P / CPU-E / GPU 里最高的那个，回答「它在为谁转」
+    double hotT = NAN;
+    const char *hotName = "SoC";
+    {
+        double cands[3] = { s.temps.cpuP, s.temps.cpuE, s.temps.gpu };
+        const char *names[3] = { "CPU-P", "CPU-E", "GPU" };
+        for (int i = 0; i < 3; i++) {
+            if (isnan(cands[i])) continue;
+            if (isnan(hotT) || cands[i] > hotT) { hotT = cands[i]; hotName = names[i]; }
+        }
+    }
+
+    // ---------- 无风扇：这里理论上进不来（页签已挡），留一张兜底卡 ----------
+    if (fans.count <= 0) {
+        const CGFloat cardH = 72;
+        if (draw) {
+            MGDrawCard(NSMakeRect(x0, y, cw, cardH));
+            MGDrawText(@"这台机器没有风扇", NSMakeRect(x0, y + 26, cw, 18), 11,
+                       secondary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
+        }
+        return y + cardH;
+    }
+
+    // ---------- 主卡：转速 + 量程 + 撞上的温度 ----------
+    {
+        NSString *key = @"fan.main";
+        const CGFloat titleH = 16, bigH = 30, sparkH = 26, barH = 6, noteH = 13;
+        CGFloat extra = [self hoverExtraForCard:key cells:6];
+        CGFloat cardH = kMGCardPad + titleH + bigH + 6 + sparkH + 8 + barH + 6 + noteH + kMGCardPad + extra;
+
+        CGFloat cardTop = y;
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:key rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentSystem()];
+        CGFloat cy = cardTop + kMGCardPad;
+
+        double rpm = fans.fan[0].actualRPM;
+        double lo  = fans.fan[0].minRPM;
+        double hi  = fans.fan[0].maxRPM;
+        double frac = fanFrac;
+
+        if (draw) {
+            // 标题行 + 右侧模式徽章
+            NSString *title = (fans.count > 1)
+                ? [NSString stringWithFormat:@"系统散热 · %d 个风扇", fans.count]
+                : @"系统散热";
+            MGDrawText(title, NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+
+            BOOL forced = NO;
+            for (int i = 0; i < fans.count; i++) {
+                if (fans.fan[i].hwMode == 1) forced = YES;
+            }
+            NSString *badge = forced ? @"已被接管" : @"系统自动";
+            NSColor *badgeColor = forced ? MGAccentWarm() : MGAccentSystem();
+            CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
+            NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
+            [[badgeColor colorWithAlphaComponent:0.16] setFill];
+            [bp fill];
+            MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5,
+                       badgeColor, NSFontWeightMedium, NSTextAlignmentCenter, NO);
+
+            // 大字转速 + 右侧温度
+            cy += titleH;
+            NSString *rpmStr = isnan(rpm) ? @"—" : [NSString stringWithFormat:@"%.0f", rpm];
+            MGDrawText(rpmStr, NSMakeRect(x0 + kMGCardPad, cy, 130, 28), 24, primary,
+                       NSFontWeightSemibold, NSTextAlignmentLeft, NO);
+            CGFloat rpmW = MGTextWidth(rpmStr, 24, NSFontWeightSemibold, NO);
+            MGDrawText(@"RPM", NSMakeRect(x0 + kMGCardPad + rpmW + 4, cy + 12, 40, 13), 10,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+
+            if (!isnan(hotT)) {
+                MGDrawText([NSString stringWithFormat:@"%.1f °C", hotT],
+                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 1, 90, 20), 17,
+                           MGTempColor(hotT), NSFontWeightSemibold, NSTextAlignmentRight, NO);
+                MGDrawText([NSString stringWithUTF8String:hotName],
+                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 21, 90, 11), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+            }
+
+            // 转速趋势（用的历史数组与其它页一样由宿主回灌）
+            cy += bigH + 6;
+            if (self.fanHistory.count >= 2) {
+                MGDrawSparkline(self.fanHistory, NSMakeRect(x0 + kMGCardPad, cy, innerW, sparkH),
+                                MGAccentSystem());
+            } else {
+                MGDrawText(@"采样中…", NSMakeRect(x0 + kMGCardPad, cy + 6, innerW, 13), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
+
+            // 量程条：从物理下限到上限，标记当前所在百分比
+            cy += sparkH + 8;
+            MGDrawBar(NSMakeRect(x0 + kMGCardPad, cy, innerW, barH), frac, MGAccentSystem());
+
+            cy += barH + 6;
+            NSString *range = (isnan(lo) || isnan(hi))
+                ? @"量程读数不可用"
+                : [NSString stringWithFormat:@"量程 %.0f – %.0f RPM · %.0f%%", lo, hi, frac * 100.0];
+            MGDrawText(range, NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.62, 12), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            if (!isnan(fans.fan[0].targetRPM)) {
+                MGDrawText([NSString stringWithFormat:@"目标 %.0f", fans.fan[0].targetRPM],
+                           NSMakeRect(x0 + kMGCardPad + innerW * 0.55, cy, innerW * 0.45, 12), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+            }
+        }
+
+        if ([self isCardHovered:key] && draw) {
+            NSArray *cells = @[
+                @[@"风扇数", [NSString stringWithFormat:@"%d", fans.count]],
+                @[@"当前", isnan(rpm) ? @"—" : [NSString stringWithFormat:@"%.0f RPM", rpm]],
+                @[@"目标", isnan(fans.fan[0].targetRPM) ? @"—"
+                    : [NSString stringWithFormat:@"%.0f RPM", fans.fan[0].targetRPM]],
+                @[@"下限 / 上限", (isnan(lo) || isnan(hi)) ? @"—"
+                    : [NSString stringWithFormat:@"%.0f / %.0f RPM", lo, hi]],
+                @[@"SMC 模式", fans.fan[0].hwMode < 0 ? @"—"
+                    : (fans.fan[0].hwMode == 1 ? @"1 已接管" : @"0 系统自动")],
+                @[@"读自", @"F0Ac / F0Mn / F0Mx / F0Tg"],
+            ];
+            [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
+                               x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
+        }
+
+        y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 多风扇：逐台一行（单风扇时省掉，别跟主卡重复） ----------
+    if (fans.count > 1) {
+        NSString *key = @"fan.list";
+        const CGFloat rowH = 22;
+        CGFloat cardH = kMGCardPad + rowH * fans.count + kMGCardPad;
+        CGFloat cardTop = y;
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:key rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentSystem()];
+
+        if (draw) {
+            CGFloat cy = cardTop + kMGCardPad;
+            for (int i = 0; i < fans.count; i++) {
+                double r = fans.fan[i].actualRPM;
+                double m = fans.fan[i].minRPM, x = fans.fan[i].maxRPM;
+                double fr = (!isnan(r) && !isnan(m) && !isnan(x) && x > m)
+                          ? MAX(0.0, MIN(1.0, (r - m) / (x - m))) : 0;
+                MGDrawText([NSString stringWithFormat:@"风扇 %d", i + 1],
+                           NSMakeRect(x0 + kMGCardPad, cy + 4, 60, 13), 10,
+                           secondary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                MGDrawBar(NSMakeRect(x0 + kMGCardPad + 62, cy + 8, innerW - 150, 6), fr,
+                          MGAccentSystem());
+                MGDrawText(isnan(r) ? @"—" : [NSString stringWithFormat:@"%.0f RPM", r],
+                           NSMakeRect(x0 + kMGCardPad + innerW - 84, cy + 3, 84, 13), 10,
+                           primary, NSFontWeightMedium, NSTextAlignmentRight, NO);
+                cy += rowH;
+            }
+        }
+        y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 谁在拉高转速 ----------
+    {
+        NSString *key = @"fan.heat";
+        const CGFloat titleH = 16, rowH = 20;
+        CGFloat extra = [self hoverExtraForCard:key cells:3];
+        CGFloat cardH = kMGCardPad + titleH + rowH * 3 + 8 + 13 + kMGCardPad + extra;
+        CGFloat cardTop = y;
+        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+        [self registerCard:key rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentWarm()];
+        CGFloat cy = cardTop + kMGCardPad;
+
+        if (draw) {
+            MGDrawText(@"谁在拉高转速", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.7, 14), 10.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            NSString *hint = @"温度越高，系统越舍不得降速";
+            MGDrawText(hint, NSMakeRect(x0 + kMGCardPad + innerW * 0.5, cy + 1, innerW * 0.5, 12), 9,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+            cy += titleH;
+
+            struct { const char *name; double t; } rows[3] = {
+                {"CPU-P", s.temps.cpuP}, {"CPU-E", s.temps.cpuE}, {"GPU", s.temps.gpu},
+            };
+            for (int i = 0; i < 3; i++) {
+                BOOL has = !isnan(rows[i].t);
+                MGDrawText([NSString stringWithUTF8String:rows[i].name],
+                           NSMakeRect(x0 + kMGCardPad, cy + 3, 52, 13), 10,
+                           secondary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                MGDrawBar(NSMakeRect(x0 + kMGCardPad + 54, cy + 7, innerW - 132, 6),
+                          has ? MGFanHeatFrac(rows[i].t) : 0,
+                          has ? MGTempColor(rows[i].t) : MGTertiary());
+                MGDrawText(has ? [NSString stringWithFormat:@"%.1f °C", rows[i].t] : @"—",
+                           NSMakeRect(x0 + kMGCardPad + innerW - 72, cy + 2, 72, 13), 10,
+                           has ? primary : tertiary, NSFontWeightMedium,
+                           NSTextAlignmentRight, NO);
+                cy += rowH;
+            }
+
+            cy += 8;
+            if (!isnan(hotT)) {
+                NSString *line = [NSString stringWithFormat:@"当前热源 %@ %.1f °C%@",
+                                  [NSString stringWithUTF8String:hotName], hotT,
+                                  fans.count > 0
+                                    ? [NSString stringWithFormat:@" · 风扇在量程 %.0f%%", fanFrac * 100.0]
+                                    : @""];
+                MGDrawText(line, NSMakeRect(x0 + kMGCardPad, cy, innerW, 12), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
+        }
+
+        if ([self isCardHovered:key] && draw) {
+            NSArray *cells = @[
+                @[@"SoC 最高温", isnan(hotT) ? @"—" : [NSString stringWithFormat:@"%.1f °C", hotT]],
+                @[@"热源", [NSString stringWithUTF8String:hotName]],
+                @[@"整机功耗", MGWatts(s.power.systemLoadW)],
+            ];
+            [self drawDetailCells:cells bottom:cardTop + cardH - kMGCardPad
+                               x0:x0 + kMGCardPad width:innerW alpha:_hoverDetailT];
+        }
+
+        y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 调速：只读说明 ----------
+    {
+        const CGFloat titleH = 16, bodyH = 30;
+        CGFloat cardH = kMGCardPad + titleH + bodyH + kMGCardPad;
+        CGFloat cardTop = y;
+        if (draw) {
+            MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+            CGFloat cy = cardTop + kMGCardPad;
+
+            MGDrawText(@"调速 · 只读", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            NSString *badge = @"未安装组件";
+            NSColor *bc = MGTertiary();
+            CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
+            NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
+            [[bc colorWithAlphaComponent:0.14] setFill];
+            [bp fill];
+            MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5, bc,
+                       NSFontWeightMedium, NSTextAlignmentCenter, NO);
+
+            cy += titleH;
+            MGDrawText(@"现在只读 SMC，不写任何键。手动定速与温控曲线需要装一个 root 组件，",
+                       NSMakeRect(x0 + kMGCardPad, cy, innerW, 13), 9.5, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            MGDrawText(@"装好才会解锁；不装也不影响以上所有读数。",
+                       NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 13), 9.5, tertiary,
+                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
+        }
+        y = cardTop + cardH;
+    }
+
+    return y;
+}
+
+@end

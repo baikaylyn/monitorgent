@@ -101,6 +101,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGAppearance _appearance;
     MGStyle _style;
     MGGaugeStyle _iconStyle;
+    NSMutableArray<NSNumber *> *_fanHistory;
     NSMutableSet<NSNumber *> *_hiddenPages;   // 用户（或机型判断）关掉的页
 }
 
@@ -153,6 +154,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
     _powerHistory = [NSMutableArray array];
     _tempHistory = [NSMutableArray array];
+    _fanHistory = [NSMutableArray array];
     _memoryHistory = [NSMutableArray array];
     _cpuUserHistory = [NSMutableArray array];
     _cpuSystemHistory = [NSMutableArray array];
@@ -601,6 +603,9 @@ static const CGFloat kMGStatusIconSize = 16;
     if (snapshot.memory.total) {
         [_memoryHistory addObject:@((double)snapshot.memory.used / (double)snapshot.memory.total)];
     }
+    if (snapshot.fans.count > 0 && !isnan(snapshot.fans.fan[0].actualRPM)) {
+        [_fanHistory addObject:@(snapshot.fans.fan[0].actualRPM)];
+    }
     if (!isnan(snapshot.cpu.user)) [_cpuUserHistory addObject:@(snapshot.cpu.user)];
     if (!isnan(snapshot.cpu.system)) [_cpuSystemHistory addObject:@(snapshot.cpu.system)];
     [_netDownHistory addObject:@(snapshot.net.downBps)];
@@ -610,6 +615,7 @@ static const CGFloat kMGStatusIconSize = 16;
     NSUInteger histCap = MGHistoryCapacity(_interval);
     while (_powerHistory.count > histCap)  [_powerHistory removeObjectAtIndex:0];
     while (_tempHistory.count > histCap)   [_tempHistory removeObjectAtIndex:0];
+    while (_fanHistory.count > histCap)    [_fanHistory removeObjectAtIndex:0];
     while (_memoryHistory.count > histCap) [_memoryHistory removeObjectAtIndex:0];
     while (_cpuUserHistory.count > histCap)   [_cpuUserHistory removeObjectAtIndex:0];
     while (_cpuSystemHistory.count > histCap) [_cpuSystemHistory removeObjectAtIndex:0];
@@ -628,6 +634,7 @@ static const CGFloat kMGStatusIconSize = 16;
     _panelView.procWatchSummary = _procWatch.summary;
     _panelView.powerHistory = _powerHistory;
     _panelView.tempHistory = _tempHistory;
+    _panelView.fanHistory = _fanHistory;
     _panelView.memoryHistory = _memoryHistory;
     _panelView.cpuUserHistory = _cpuUserHistory;
     _panelView.cpuSystemHistory = _cpuSystemHistory;
@@ -839,7 +846,8 @@ static const CGFloat kMGStatusIconSize = 16;
 /// 当前要显示的页（至少一页）
 - (NSArray<NSNumber *> *)visiblePages {
     NSMutableArray *list = [NSMutableArray array];
-    for (NSNumber *n in MGAllPages()) {
+    int fanCount = _lastSnapshot ? _lastSnapshot.fans.count : 0;
+    for (NSNumber *n in MGDefaultPagesForFanCount(fanCount)) {
         if (![_hiddenPages containsObject:n]) [list addObject:n];
     }
     if (!list.count) [list addObject:@(MGPageOverview)];
@@ -989,7 +997,8 @@ static const CGFloat kMGStatusIconSize = 16;
     NSMenuItem *pagesRoot = [[NSMenuItem alloc] initWithTitle:@"显示的页面" action:nil keyEquivalent:@""];
     NSMenu *pagesMenu = [[NSMenu alloc] init];
     NSUInteger visibleCount = [self visiblePages].count;
-    for (NSNumber *n in MGAllPages()) {
+    int fanCount = _lastSnapshot ? _lastSnapshot.fans.count : 0;
+    for (NSNumber *n in MGDefaultPagesForFanCount(fanCount)) {
         MGPage pg = (MGPage)n.integerValue;
         BOOL on = ![self hiddenPagesContains:pg];
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:MGPageTitle(pg)

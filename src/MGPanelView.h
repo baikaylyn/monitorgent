@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, MGPage) {
     MGPageIO,             // 网络 / 磁盘
     MGPageSensors,        // 传感器分组统计 / 系统信息
     MGPageHistory,        // 历史回看 / 降频 / 告警
+    MGPageFan,            // 风扇（只有真装了风扇的机器才出现这一页）
     MGPageCount
 };
 
@@ -25,7 +26,9 @@ typedef NS_ENUM(NSInteger, MGPage) {
 
 /// 全部页（按顺序），离屏渲染与宿主共用
 NSArray<NSNumber *> *MGAllPages(void);
-/// 页签标题：概览 / 内存 / 电池 / I/O / 传感器 / 历史
+/// 这台机器的默认页序：风扇数为 0（MacBook Air / 无风扇机型）时不含「风扇」页
+NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount);
+/// 页签标题：概览 / 内存 / 电池 / I/O / 传感器 / 历史 / 风扇
 NSString *MGPageTitle(MGPage page);
 
 @property (nonatomic, strong, nullable) MGSnapshot *snapshot;
@@ -33,6 +36,8 @@ NSString *MGPageTitle(MGPage page);
 /// 迷你趋势图数据（最近 N 个采样，NAN 表示该点缺失）
 @property (nonatomic, copy) NSArray<NSNumber *> *powerHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *tempHistory;
+/// 首个风扇的转速历史（风扇页迷你趋势用）
+@property (nonatomic, copy) NSArray<NSNumber *> *fanHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *memoryHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *cpuUserHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *cpuSystemHistory;

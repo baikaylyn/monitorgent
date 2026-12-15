@@ -126,7 +126,7 @@
   /* ---------- 分镜 ---------- */
   const S=[];
   const add=o=>S.push(o);
-  add({id:'open',kind:'title',dur:4.5,big:'MonitorGent 功能导览',sub:'v0.20.1 · macOS 菜单栏硬件监测',
+  add({id:'open',kind:'title',dur:4.5,big:'MonitorGent 功能导览',sub:'v0.22.0 · macOS 菜单栏硬件监测',
        note:'菜单栏 · 概览 · 内存 · 电池 · I/O · 传感器 · 历史 · 后台异常'});
 
   add({id:'mb1',kind:'menu',dur:6.0,chap:'01 · 菜单栏',title:'菜单栏常驻',
@@ -139,12 +139,16 @@
        lines:['<b>红点</b> = 正在降频','<b>黄点</b> = 后台有异常进程，红点优先'],
        asset:'status_b1_ring0',swap:{at:3.0,asset:'status_b2_ring0'}});
   add({id:'mb4',kind:'menu',dur:6.5,chap:'01 · 菜单栏',title:'右键菜单能改什么',
-       lines:['菜单栏文字 · 副读数 · 刷新间隔 · 外观 · 面板风格','历史与告警 · 开机自启 · 在 Finder 中显示'],
+       lines:['菜单栏文字 · 副读数 · 刷新间隔 · 外观 · 面板风格','历史与告警 · 显示的页面 · 开机自启 · 在 Finder 中显示'],
        asset:'status_b0_ring0'});
 
   add({id:'pop',dur:4.0,chap:'02 · 概览',title:'点开就是完整面板',
        lines:['六个页签：概览 / 内存 / 电池 / I/O / 传感器 / 历史','面板高度按屏幕可见区收敛，内容超高时在面板内滚动'],
        asset:'p0',rect:[0,0,360,640],rect2:[0,413,360,640],enter:'pop'});
+  add({id:'tabs',dur:7.0,chap:'02 · 概览',title:'用不上的页可以关掉',
+       lines:['右键「显示的页面」里勾掉，<b>页签自动重新平分宽度</b>','没有电池的台式机，首次运行会自动收掉「电池」页'],
+       asset:'p0',rect:[0,44,360,320],hl:true,hlRect:[12,41,336,26],
+       swap:{at:2.4,asset:'p0_5tabs',rect:[0,44,360,320]}});
   add({id:'ov1',dur:7.0,chap:'02 · 概览',title:'整机功率',
        lines:['整机 <b>45.2 W</b>，适配器 20.0 V · 2.26 A','下面是 SoC 分解：CPU / GPU / ANE / DRAM / 其他'],
        asset:'p0',rect:R.p0.power,hl:true});
@@ -211,8 +215,8 @@
   add({id:'h2',dur:7.0,chap:'07 · 历史',title:'今日小结',
        lines:['最高温、最高功率、平均功率、当日电量变化','还带一句与昨日同时段的同比：温度 +6.3°C · 功率 +9.5%'],
        asset:'p5',rect:R.p5.today,hl:true});
-  add({id:'h3',dur:7.5,chap:'07 · 历史',title:'后台异常',
-       lines:['没有可疑进程时，这里显示判据说明','抓到时会写明进程名、能耗是自身基线的几倍、已持续多久'],
+  add({id:'h3',dur:8.5,chap:'07 · 历史',title:'后台异常',
+       lines:['没有可疑进程时，这里显示判据说明','抓到时会写明进程名、能耗是自身基线的几倍、已持续多久','低于 1 W 的后台进程不判，告警级必须有热量证据'],
        asset:'p5',rect:R.p5.procwatch,hl:true,swap:{at:3.0,asset:'p5_procwatch',rect:R.p5.procwatch}});
   add({id:'h4',dur:7.0,chap:'07 · 历史',title:'降频判断',
        lines:['负载、温度、P 核频率<b>三个条件同时满足</b>才判定','带迟滞，并累计今天的降频时长'],
@@ -234,7 +238,7 @@
        lines:['≥50 菜单栏黄点 · ≥70 弹窗与系统通知 · ≥85 进「最近告警」','点一下卡片直接跳到历史页'],
        asset:'toast',item:'status_b2_ring0'});
 
-  add({id:'end',kind:'title',dur:6.5,big:'MonitorGent',sub:'v0.20.1',
+  add({id:'end',kind:'title',dur:6.5,big:'MonitorGent',sub:'v0.22.0',
        note:'数据全部来自本机 IOKit / sysctl / SMC · 不联网、不上传 · MIT'});
 
   /* ---------- 时间轴 ---------- */
@@ -411,7 +415,7 @@
       });
 
       /* 高亮框 */
-      const r=rectOf(st);
+      const r=s.hlRect||rectOf(st);
       const hlOp = s.hl ? tw(local,0.55,1.0)*(1-tw(local,s.dur-0.40,s.dur-0.10)) : 0;
       const hx=VIEW.cx+(r[0]-cam.cx)*cam.s, hy=VIEW.cy+(r[1]-cam.cy)*cam.s;
       const hl=$('hl');

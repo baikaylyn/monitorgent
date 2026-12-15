@@ -110,6 +110,24 @@ typedef struct {
     int minutesToFull;        // -1 = 未知
 } MGBattery;
 
+#pragma mark - 风扇
+
+#define kMGMaxFans 4
+
+/// 单个风扇（SMC F{i}Ac / F{i}Mn / F{i}Mx / F{i}Tg / F{i}Md）
+typedef struct {
+    double actualRPM;   // 当前实际转速
+    double minRPM;      // 该风扇的物理下限
+    double maxRPM;      // 物理上限
+    double targetRPM;   // 系统给出的目标转速
+    int hwMode;         // 0 = 系统自动，1 = 已被接管（多为第三方工具写入）
+} MGFan;
+
+typedef struct {
+    int count;                    // FNum：0 表示这台机器没有风扇（MacBook Air）
+    MGFan fan[kMGMaxFans];
+} MGFans;
+
 #pragma mark - 磁盘 / 网络
 
 typedef struct {
@@ -232,6 +250,8 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 @property (nonatomic) CFTimeInterval timestamp;
 @property (nonatomic, copy) NSString *chipName;
 @property (nonatomic) BOOL hasBattery;
+/// 风扇数量与逐台读数；count = 0 表示无风扇机型，面板里连「风扇」页都不出现
+@property (nonatomic) MGFans fans;
 
 /// 电池序列号、适配器额定功率、低电量模式
 @property (nonatomic, copy, nullable) NSString *batterySerial;

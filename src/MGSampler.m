@@ -298,6 +298,7 @@ typedef struct {
     snap.temps = [self readTemperaturesInto:snap];
     snap.battery = [self readBattery];
     snap.hasBattery = snap.battery.percent >= 0;
+    snap.fans = [self readFans];
     snap.batterySerial = _serial;
     snap.adapterWatts = _adapterWatts;
     snap.adapterMaxWatts = _adapterMaxWatts;
@@ -497,6 +498,39 @@ static double mg_system_battery_health(void) {
     if (list) CFRelease(list);
     CFRelease(blob);
     return result;
+}
+
+/// 风扇：只读 SMC 的 FNum / F{i}Ac|Mn|Mx|Tg|Md，不写任何键。
+/// 无风扇机型（MacBook Air M 系列、部分 Mac mini 配置）FNum 读出来是 0。
+- (MGFans)readFans {
+    MGFans f;
+    memset(&f, 0, sizeof(f));
+    double n = 0;
+    if (!MGSMCReadNamed("FNum", &n) || !isfinite(n) || n <= 0) return f;
+    int count = (int)llround(n);
+    if (count > kMGMaxFans) count = kMGMaxFans;
+    f.count = count;
+
+    for (int i = 0; i < count; i++) {
+        char key[8];
+        double v = 0;
+
+        snprintf(key, sizeof(key), "F%dAc", i);
+        f.fan[i].actualRPM = (MGSMCReadNamed(key, &v) && isfinite(v)) ? v : NAN;
+
+        snprintf(key, sizeof(key), "F%dMn", i);
+        f.fan[i].minRPM = (MGSMCReadNamed(key, &v) && isfinite(v)) ? v : NAN;
+
+        snprintf(key, sizeof(key), "F%dMx", i);
+        f.fan[i].maxRPM = (MGSMCReadNamed(key, &v) && isfinite(v)) ? v : NAN;
+
+        snprintf(key, sizeof(key), "F%dTg", i);
+        f.fan[i].targetRPM = (MGSMCReadNamed(key, &v) && isfinite(v)) ? v : NAN;
+
+        snprintf(key, sizeof(key), "F%dMd", i);
+        f.fan[i].hwMode = (MGSMCReadNamed(key, &v) && isfinite(v)) ? (int)llround(v) : -1;
+    }
+    return f;
 }
 
 - (MGBattery)readBattery {

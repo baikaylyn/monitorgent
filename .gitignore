@@ -11,3 +11,8 @@ _backup/
 AGENTS.md
 项目进度.md
 MonitorGent-开发与构建文档.md
+
+# 视频导览体积太大，不入库（>100MB 会被 GitHub 拒）
+tour/*.mp4
+tour/dumpframe
+tour/encode

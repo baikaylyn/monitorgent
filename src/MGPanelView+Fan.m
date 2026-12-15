@@ -268,9 +268,9 @@ static double MGFanHeatFrac(double t) {
             MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
             CGFloat cy = cardTop + kMGCardPad;
 
-            MGDrawText(@"调速 · 只读", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+            MGDrawText(@"调速 · 仍为只读", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            NSString *badge = @"未安装组件";
+            NSString *badge = @"只读模式";
             NSColor *bc = MGTertiary();
             CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
             NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
@@ -281,10 +281,10 @@ static double MGFanHeatFrac(double t) {
                        NSFontWeightMedium, NSTextAlignmentCenter, NO);
 
             cy += titleH;
-            MGDrawText(@"现在只读 SMC，不写任何键。手动定速与温控曲线需要装一个 root 组件，",
+            MGDrawText(@"本版只能读转速，不写任何 SMC 键。手动定速与温控曲线仍在开发中，",
                        NSMakeRect(x0 + kMGCardPad, cy, innerW, 13), 9.5, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
-            MGDrawText(@"装好才会解锁；不装也不影响以上所有读数。",
+            MGDrawText(@"等有风扇的机器验证通过再放出，现在不影响以上读数。",
                        NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 13), 9.5, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
         }

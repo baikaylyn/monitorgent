@@ -27,6 +27,9 @@ int MGRenderFixtureToPNG(const char *path, BOOL dark, NSInteger page);
 /// 离屏渲染「后台异常弹窗」（--render-toast 用）
 int MGRenderToastToPNG(const char *path, BOOL dark);
 
+/// 真连网络查一次最新版本（--update-check 用，只打印不给 UI）
+int MGUpdateCheckCLI(void);
+
 /// 把温度计低/中/高/临界对照图渲染成 PNG
 int MGRenderTempIconsToPNG(const char *path);
 

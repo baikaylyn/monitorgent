@@ -51,6 +51,7 @@ NS_ASSUME_NONNULL_BEGIN
     NSRect _heatBarsRect;           // 「近 7 天」七根柱子的总区域
     CGFloat _heatCellW;             // 单根柱宽（含间距计算用）
     NSRect _clearRect;              // 页脚「清空历史」按钮
+    NSRect _updateRect;             // 传感器页「检查更新」按钮
     NSRect _compareRect;            // 「对比上周」开关（仅 7 天档）
     BOOL _compareOn;
 

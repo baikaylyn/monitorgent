@@ -13,6 +13,7 @@
 #import "MGSpikeFilter.h"
 #import "MGProcWatch.h"
 #import "MGAnomalyToast.h"
+#import "MGUpdate.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -181,9 +182,11 @@ int MGMainSelfTest(void) {
         BOOL procOK = [MGProcWatch runSelfTest];
         printf("\n");
         BOOL toastOK = [MGAnomalyToast runSelfTest];
+        printf("\n");
+        BOOL updateOK = [MGUpdate runSelfTest];
 
         printf("\n");
-        return (iconOK && procOK && toastOK) ? 0 : 1;
+        return (iconOK && procOK && toastOK && updateOK) ? 0 : 1;
     }
 }
 
@@ -210,6 +213,29 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
                              NSArray<NSNumber *> *netUp, NSArray<NSNumber *> *diskRead,
                              NSArray<NSNumber *> *diskWrite, NSInteger page,
                              BOOL dark, const char *path);
+
+int MGUpdateCheckCLI(void) {
+    @autoreleasepool {
+        MGUpdate *u = [MGUpdate shared];
+        u.onChange = ^{};          // 结果在状态里看，这里不做事
+        [u checkNow];
+        // 回调最终落在主队列上，所以得把主 runloop 转起来等，不能拿信号量傻等
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];
+        while (u.status == MGUpdateStatusChecking && [deadline timeIntervalSinceNow] > 0) {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        }
+        if (u.status == MGUpdateStatusChecking) {
+            printf("更新检查超时\n");
+            return 3;
+        }
+        printf("当前 v%s · 最新 v%s · 状态 %ld\n", u.currentVersion.UTF8String,
+               (u.latestVersion ?: @"—").UTF8String, (long)u.status);
+        printf("按钮「%s」 / %s\n", u.buttonTitle.UTF8String, u.detailText.UTF8String);
+        printf("下载地址（仅调试可见，UI 不显示）：%s\n", (u.downloadURL ?: @"—").UTF8String);
+        return 0;
+    }
+}
 
 int MGRenderToastToPNG(const char *path, BOOL dark) {
     @autoreleasepool {

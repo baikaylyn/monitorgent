@@ -8,7 +8,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
-  <img alt="version" src="https://img.shields.io/badge/version-0.18.0-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.19.0-blue">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-brightgreen">
 </p>
 
@@ -59,6 +59,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 - 近 7 天热力卡（每日最高温上色，压过的日子垫红条并给出本周累计）+ 电池长期卡（健康度 / 循环 / 30 天趋势）
 - 右键「历史与告警」可直接打开历史文件夹、把历史 CSV 复制到剪贴板
 - 降频判断：负载 > 45% 且 P 核频率低于峰值 88% 且温度 ≥ 88°C 才判定，带迟滞与当日累计
+- 版本更新检查：传感器页一个「检查更新」按钮，不发仓库信息、24 小时最多查一次
 - 阈值告警 9 条（CPU / 温度 / 内存压力 / 磁盘 / 电量 / 适配器功率 / 公网 IP / 丢包 / 后台异常耗电），按天留痕
   记录常开、系统通知可在右键「历史与告警」里单独开
 
@@ -116,7 +117,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 ## 下载
 
-到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.18.0.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
+到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.19.0.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
 
 ## 构建
 
@@ -130,7 +131,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --export /tmp/mg.csv      # 导出历史库为长表 CSV（--export-json 出 JSON）
 ```
 
-当前版本 **0.18.0（build 37）**，Bundle ID `com.wilkins.monitorgent`。
+当前版本 **0.19.0（build 38）**，Bundle ID `com.wilkins.monitorgent`。
 
 > 签名：默认使用 ad-hoc（`codesign -s -`）。想固定签名身份让自启与授权在重建后保留，
 > `export MONSIGN_ID="你的证书名"` 后再构建。

@@ -36,6 +36,12 @@ typedef NS_ENUM(NSInteger, MGPage) {
 @property (nonatomic, copy) NSArray<NSNumber *> *diskReadHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *diskWriteHistory;
 
+/// 传感器页「更新」卡的按钮文案 / 副文案 / 是否高亮（有新版本）
+@property (nonatomic, copy) NSString *updateTitle;
+@property (nonatomic, copy) NSString *updateNote;
+@property (nonatomic) BOOL updateHighlight;
+@property (nonatomic, copy, nullable) void (^onCheckUpdate)(void);
+
 @property (nonatomic, copy) NSString *refreshText;
 
 /// 「历史」页：已按当前范围查好的曲线，key = MGMetric（NSNumber），value = 等距时间轴上的值（NAN = 缺）

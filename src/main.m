@@ -27,6 +27,7 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--hover-selftest") == 0) return MGMainHoverTest();
             if (strcmp(argv[i], "--history-selftest") == 0) return MGMainHistorySelfTest();
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
+            if (strcmp(argv[i], "--update-check") == 0) return MGUpdateCheckCLI();
             if ((strcmp(argv[i], "--export") == 0 || strcmp(argv[i], "--export-json") == 0)
                 && i + 1 < argc) {
                 return MGMainHistoryExport(argv[i + 1], strcmp(argv[i], "--export-json") == 0);

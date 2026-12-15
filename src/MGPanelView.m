@@ -25,6 +25,9 @@
         _diskReadHistory = @[];
         _diskWriteHistory = @[];
         _refreshText = @"1.0s";
+        // 更新卡默认文案：离屏渲染（fixture）没有 AppDelegate，靠它保证金标稳定、且不写死版本号
+        _updateTitle = @"检查更新";
+        _updateNote = @"点一下检查是否有新版本";
         _page = MGPageOverview;
         _eased = [NSMutableDictionary dictionary];
         _cardRects = [NSMutableDictionary dictionary];
@@ -638,6 +641,12 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             if (self.onLayoutChanged) self.onLayoutChanged();
             return;
         }
+    }
+
+    // 传感器页「检查更新」按钮
+    if (_page == MGPageSensors && !NSIsEmptyRect(_updateRect) && NSPointInRect(p, _updateRect)) {
+        if (self.onCheckUpdate) self.onCheckUpdate();
+        return;
     }
 
     // 「历史」页的时间范围 chip

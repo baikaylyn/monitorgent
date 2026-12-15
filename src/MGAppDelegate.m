@@ -7,6 +7,7 @@
 #import "MGPanelView.h"
 #import "MGStatusIcon.h"
 #import "MGProcWatch.h"
+#import "MGUpdate.h"
 #import "MGAnomalyToast.h"
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
@@ -116,6 +117,8 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     }
     // v4：面板默认改回「实心」。玻璃模式在真实壁纸下会被 popover 材质放大成斜向光斑，
     // 观感像渲染坏了，所以默认不再用它（右键菜单仍可切回）。
+    [self setupUpdateChecker];
+
     if ([defaults integerForKey:kMGConfigVersionKey] < 4) {
         [defaults setInteger:4 forKey:kMGConfigVersionKey];
         [defaults setInteger:MGStyleSolid forKey:kMGStyleKey];
@@ -351,6 +354,37 @@ static const CGFloat kMGStatusIconSize = 16;
         [self applyHistorySeriesForRange:self->_panelView.historyRange];
         [self resizePanelToFit];
     };
+}
+
+#pragma mark - 更新检查
+
+- (void)setupUpdateChecker {
+    MGUpdate *upd = [MGUpdate shared];
+    __weak typeof(self) weakSelf = self;
+
+    void (^sync)(void) = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        self2->_panelView.updateTitle = upd.buttonTitle;
+        self2->_panelView.updateNote = upd.detailText;
+        self2->_panelView.updateHighlight = upd.hasNewVersion;
+        [self2->_panelView setNeedsDisplay:YES];
+    };
+    upd.onChange = sync;
+    sync();
+
+    _panelView.onCheckUpdate = ^{
+        MGUpdate *u = [MGUpdate shared];
+        if (u.status == MGUpdateStatusAvailable) {
+            [u openDownloadPage];
+        } else if (u.status != MGUpdateStatusChecking) {
+            [u checkNow];
+        }
+    };
+
+    // 启动后安静查一次：24 小时内查过就用缓存，不发请求
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ [upd checkIfDue]; });
 }
 
 - (void)togglePopover {

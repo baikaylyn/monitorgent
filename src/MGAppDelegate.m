@@ -367,24 +367,66 @@ static const CGFloat kMGStatusIconSize = 16;
         if (!self2) return;
         self2->_panelView.updateTitle = upd.buttonTitle;
         self2->_panelView.updateNote = upd.detailText;
-        self2->_panelView.updateHighlight = upd.hasNewVersion;
+        self2->_panelView.updateHighlight =
+            upd.status == MGUpdateStatusAvailable || upd.status == MGUpdateStatusDownloading ||
+            upd.status == MGUpdateStatusInstalling || upd.status == MGUpdateStatusInstallFailed;
         [self2->_panelView setNeedsDisplay:YES];
     };
     upd.onChange = sync;
     sync();
 
     _panelView.onCheckUpdate = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
         MGUpdate *u = [MGUpdate shared];
-        if (u.status == MGUpdateStatusAvailable) {
-            [u openDownloadPage];
-        } else if (u.status != MGUpdateStatusChecking) {
-            [u checkNow];
+        switch (u.status) {
+            case MGUpdateStatusAvailable:
+                [self2 confirmAndUpdate:u];
+                break;
+            case MGUpdateStatusInstallFailed:
+                [u startUpdate];            // 失败直接再来一次，不再问
+                break;
+            case MGUpdateStatusChecking:
+            case MGUpdateStatusDownloading:
+            case MGUpdateStatusInstalling:
+                break;                      // 进行中，点了不理
+            default:
+                [u checkNow];
+                break;
         }
     };
 
     // 启动后安静查一次：24 小时内查过就用缓存，不发请求
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [upd checkIfDue]; });
+                   dispatch_get_main_queue(), ^{
+        [upd checkIfDue];
+
+        // 开发验证钩子：查到新版本就自己走完整更新流程（正常使用必须点按钮确认）
+        if (!getenv("MG_UPDATE_AUTOSTART")) return;
+        __block NSInteger tries = 0;
+        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *tm) {
+            tries++;
+            if (upd.status == MGUpdateStatusAvailable) {
+                [tm invalidate];
+                [upd startUpdate];
+            } else if (tries > 40) {
+                [tm invalidate];
+            }
+        }];
+    });
+}
+
+/// 有新版本时的唯一确认：确认后自动下载、替换、重启，不开任何网页
+- (void)confirmAndUpdate:(MGUpdate *)u {
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithFormat:@"更新到 %@？", u.latestVersion ?: @"新版本"];
+    alert.informativeText = [NSString stringWithFormat:
+        @"当前 v%@。点「下载并更新」会自动下载更新包、替换 App 并重新打开，不需要你去网页下载。",
+        u.currentVersion];
+    [alert addButtonWithTitle:@"下载并更新"];
+    [alert addButtonWithTitle:@"取消"];
+    alert.alertStyle = NSAlertStyleInformational;
+    if ([alert runModal] == NSAlertFirstButtonReturn) [u startUpdate];
 }
 
 - (void)togglePopover {

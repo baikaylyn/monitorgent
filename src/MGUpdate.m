@@ -12,11 +12,19 @@
 static NSString *const kMGReleaseLatestURL = @"https://github.com/baikaylyn/monitorgent/releases/latest";
 static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, url, at}
 
+@interface MGUpdate () <NSURLSessionDownloadDelegate, NSURLSessionDelegate>
+@end
+
 @implementation MGUpdate {
     MGUpdateStatus _status;
-    NSString *_latestVersion;
-    NSString *_downloadURL;
+    NSString *_latestVersion;     // 纯版本号 0.19.0
+    NSString *_latestTag;         // 发布 tag v0.19.0
+    NSString *_downloadURL;       // release 页面（缓存用，UI 不显示）
+    NSString *_updateNote;        // 下载量 / 失败原因
+    double _progress;
     NSURLSession *_session;
+    NSURLSession *_dlSession;
+    NSTimeInterval _lastProgressNotify;
 }
 
 + (instancetype)shared {
@@ -47,16 +55,18 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
 - (void)loadCache {
     NSDictionary *c = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kMGUpdateCacheKey];
     if (!c) return;
-    NSString *v = c[@"version"], *u = c[@"url"];
+    NSString *v = c[@"version"], *u = c[@"url"], *tag = c[@"tag"];
     if (!v.length) return;
     _latestVersion = v;
     _downloadURL = u;
+    _latestTag = tag.length ? tag : [@"v" stringByAppendingString:v];
     _status = [MGUpdate isVersion:v newerThan:self.currentVersion]
         ? MGUpdateStatusAvailable : MGUpdateStatusUpToDate;
 }
 
 - (void)saveCache {
     NSDictionary *c = @{@"version": _latestVersion ?: @"",
+                        @"tag": _latestTag ?: @"",
                         @"url": _downloadURL ?: @"",
                         @"at": @([NSDate timeIntervalSinceReferenceDate])};
     [[NSUserDefaults standardUserDefaults] setObject:c forKey:kMGUpdateCacheKey];
@@ -78,6 +88,10 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
         case MGUpdateStatusUpToDate:  return @"已是最新";
         case MGUpdateStatusAvailable: return @"查看新版本";
         case MGUpdateStatusFailed:    return @"重试检查";
+        case MGUpdateStatusDownloading:
+            return [NSString stringWithFormat:@"更新中 %.0f%%", _progress * 100];
+        case MGUpdateStatusInstalling: return @"正在安装…";
+        case MGUpdateStatusInstallFailed: return @"重试更新";
         case MGUpdateStatusIdle:
         default:                      return @"检查更新";
     }
@@ -90,10 +104,16 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
         case MGUpdateStatusUpToDate:
             return [NSString stringWithFormat:@"当前 v%@，已经是最新版本", self.currentVersion];
         case MGUpdateStatusAvailable:
-            return [NSString stringWithFormat:@"当前 v%@ · 最新 v%@，点右侧按钮下载",
+            return [NSString stringWithFormat:@"当前 v%@ · 最新 v%@，点右侧一键更新",
                     self.currentVersion, _latestVersion ?: @"—"];
         case MGUpdateStatusFailed:
             return @"这次没查成功，过一会儿再试";
+        case MGUpdateStatusDownloading:
+            return _updateNote.length ? _updateNote : @"正在抓更新包…";
+        case MGUpdateStatusInstalling:
+            return @"正在替换 App 并自动重启，不用管它";
+        case MGUpdateStatusInstallFailed:
+            return _updateNote.length ? _updateNote : @"更新没装成，可以再试一次";
         case MGUpdateStatusIdle:
         default:
             return [NSString stringWithFormat:@"当前 v%@", self.currentVersion];
@@ -220,6 +240,7 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
                 return;
             }
             self2->_latestVersion = version;
+            self2->_latestTag = finalURL.lastPathComponent ?: [@"v" stringByAppendingString:version];
             self2->_downloadURL = finalURL.absoluteString;
             self2->_status = [MGUpdate isVersion:version newerThan:self2.currentVersion]
                 ? MGUpdateStatusAvailable : MGUpdateStatusUpToDate;
@@ -230,10 +251,239 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
     [task resume];
 }
 
-- (void)openDownloadPage {
-    if (_status != MGUpdateStatusAvailable || !_downloadURL.length) return;
-    NSURL *u = [NSURL URLWithString:_downloadURL];
-    if (u) [[NSWorkspace sharedWorkspace] openURL:u];
+#pragma mark - 抓包与自更新
+
+/// 发版约定：build/MonitorGent-<版本>.dmg 上传成资产，tag 形如 v0.19.0
++ (NSURL *)assetURLForTag:(NSString *)tag version:(NSString *)version {
+    if (!tag.length || !version.length) return nil;
+    NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@" /\\?#%"];
+    if ([tag rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
+    if ([version rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
+    NSString *s = [NSString stringWithFormat:
+        @"https://github.com/baikaylyn/monitorgent/releases/download/%@/MonitorGent-%@.dmg",
+        tag, version];
+    return [NSURL URLWithString:s];
+}
+
+static NSString *MGSizeText(long long bytes) {
+    if (bytes >= 1048576) return [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+    if (bytes >= 1024) return [NSString stringWithFormat:@"%.0f KB", bytes / 1024.0];
+    return [NSString stringWithFormat:@"%lld B", bytes];
+}
+
+- (NSString *)updateDir {
+    NSString *base = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
+                                                         NSUserDomainMask, YES).firstObject;
+    NSString *dir = [base stringByAppendingPathComponent:@"MonitorGent/update"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                             withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (void)failWith:(NSString *)note {
+    _status = MGUpdateStatusInstallFailed;
+    _updateNote = note;
+    [self notifyChange];
+}
+
+/// 跑一个命令行工具，返回退出码，stderr 拼到 *err
+- (int)runTool:(NSString *)path args:(NSArray<NSString *> *)args error:(NSString **)err {
+    NSTask *t = [[NSTask alloc] init];
+    t.executableURL = [NSURL fileURLWithPath:path];
+    t.arguments = args;
+    NSPipe *pipe = [NSPipe pipe];
+    t.standardError = pipe;
+    t.standardOutput = [NSPipe pipe];
+    NSError *e = nil;
+    if (![t launchAndReturnError:&e]) {
+        if (err) *err = e.localizedDescription ?: @"启动失败";
+        return -1;
+    }
+    NSData *d = [pipe.fileHandleForReading readDataToEndOfFile];
+    [t waitUntilExit];
+    if (err) *err = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+    return t.terminationStatus;
+}
+
+- (void)startUpdate {
+    if (_status == MGUpdateStatusDownloading || _status == MGUpdateStatusInstalling) return;
+    if (!_latestVersion.length) return;
+
+    NSURL *asset = [MGUpdate assetURLForTag:_latestTag ?: [@"v" stringByAppendingString:_latestVersion]
+                                    version:_latestVersion];
+    if (!asset) {
+        [self failWith:@"更新包地址不合法"];
+        return;
+    }
+
+    _status = MGUpdateStatusDownloading;
+    _progress = 0;
+    _updateNote = @"正在连接…";
+    _lastProgressNotify = 0;
+    [self notifyChange];
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:asset];
+    req.timeoutInterval = 60;
+    [req setValue:[NSString stringWithFormat:@"MonitorGent/%@", self.currentVersion]
+        forHTTPHeaderField:@"User-Agent"];
+
+    if (!_dlSession) {
+        NSOperationQueue *q = [[NSOperationQueue alloc] init];
+        q.maxConcurrentOperationCount = 1;
+        _dlSession = [NSURLSession sessionWithConfiguration:
+                      [NSURLSessionConfiguration ephemeralSessionConfiguration]
+                                                 delegate:self delegateQueue:q];
+    }
+    [[_dlSession downloadTaskWithRequest:req] resume];
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+      didWriteData:(int64_t)bytesWritten
+ totalBytesWritten:(int64_t)totalBytesWritten
+totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
+    if (totalBytesExpectedToWrite > 0) {
+        _progress = (double)totalBytesWritten / (double)totalBytesExpectedToWrite;
+        _updateNote = [NSString stringWithFormat:@"正在下载 %@ / %@",
+                       MGSizeText(totalBytesWritten), MGSizeText(totalBytesExpectedToWrite)];
+    } else {
+        _updateNote = [NSString stringWithFormat:@"正在下载 %@", MGSizeText(totalBytesWritten)];
+    }
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - _lastProgressNotify < 0.25) return;   // 别把面板刷爆
+    _lastProgressNotify = now;
+    [self notifyChange];
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task
+didFinishDownloadingToURL:(NSURL *)location {
+    NSHTTPURLResponse *r = (NSHTTPURLResponse *)task.response;
+    NSInteger code = [r isKindOfClass:[NSHTTPURLResponse class]] ? r.statusCode : 0;
+    if (code != 200) {
+        [self failWith:[NSString stringWithFormat:@"更新包没拿到（HTTP %ld）", (long)code]];
+        return;
+    }
+
+    NSString *dmg = [[self updateDir] stringByAppendingPathComponent:
+                     task.originalRequest.URL.lastPathComponent ?: @"MonitorGent-update.dmg"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm removeItemAtPath:dmg error:nil];
+    NSError *e = nil;
+    if (![fm moveItemAtURL:location toURL:[NSURL fileURLWithPath:dmg] error:&e]) {
+        [self failWith:@"更新包落地失败"];
+        return;
+    }
+    [self installFromDMG:dmg];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+didCompleteWithError:(NSError *)error {
+    if (!error) return;
+    if (_status != MGUpdateStatusDownloading) return;
+    [self failWith:[NSString stringWithFormat:@"下载中断：%@", error.localizedDescription ?: @"网络错误"]];
+}
+
+#pragma mark 解包 → 校验 → 替换
+
+- (void)installFromDMG:(NSString *)dmg {
+    _status = MGUpdateStatusInstalling;
+    _updateNote = @"正在解包更新包…";
+    [self notifyChange];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *dir = [self updateDir];
+        NSString *mnt = [dir stringByAppendingPathComponent:@"mnt"];
+        [fm removeItemAtPath:mnt error:nil];
+        [fm createDirectoryAtPath:mnt withIntermediateDirectories:YES attributes:nil error:nil];
+
+        NSString *err = nil;
+        int rc = [self runTool:@"/usr/bin/hdiutil"
+                          args:@[@"attach", @"-nobrowse", @"-readonly", @"-mountpoint", mnt, dmg]
+                         error:&err];
+        if (rc != 0) {
+            [self failWith:@"更新包挂载失败"];
+            return;
+        }
+
+        NSString *srcApp = nil;
+        for (NSString *n in [fm contentsOfDirectoryAtPath:mnt error:nil]) {
+            if ([n hasSuffix:@".app"]) { srcApp = [mnt stringByAppendingPathComponent:n]; break; }
+        }
+        if (!srcApp) {
+            [self runTool:@"/usr/bin/hdiutil" args:@[@"detach", mnt, @"-force"] error:NULL];
+            [self failWith:@"更新包里没有 App"];
+            return;
+        }
+
+        // 包里版本必须正好是要装的那个版本，否则不动本机
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                              [srcApp stringByAppendingPathComponent:@"Contents/Info.plist"]];
+        NSString *v = info[@"CFBundleShortVersionString"];
+        if (![v isEqualToString:self->_latestVersion]) {
+            [self runTool:@"/usr/bin/hdiutil" args:@[@"detach", mnt, @"-force"] error:NULL];
+            [self failWith:[NSString stringWithFormat:@"更新包版本不符（包里是 %@）", v ?: @"未知"]];
+            return;
+        }
+
+        NSString *staged = [dir stringByAppendingPathComponent:@"staged/MonitorGent.app"];
+        [fm removeItemAtPath:[dir stringByAppendingPathComponent:@"staged"] error:nil];
+        [fm createDirectoryAtPath:[dir stringByAppendingPathComponent:@"staged"]
+      withIntermediateDirectories:YES attributes:nil error:nil];
+        rc = [self runTool:@"/usr/bin/ditto" args:@[srcApp, staged] error:&err];
+        [self runTool:@"/usr/bin/hdiutil" args:@[@"detach", mnt, @"-force"] error:NULL];
+        if (rc != 0) {
+            [self failWith:@"拷贝 App 失败"];
+            return;
+        }
+        [self runTool:@"/usr/bin/xattr" args:@[@"-cr", staged] error:NULL];
+
+        // 交给一个独立脚本：等本进程退出 → 换目录 → 拉起新版
+        NSString *target = [NSBundle mainBundle].bundlePath;
+        if (!target.length) { [self failWith:@"不知道自己在哪，装不了"]; return; }
+
+        NSString *script = [dir stringByAppendingPathComponent:@"install.sh"];
+        NSString *body = [NSString stringWithFormat:
+            @"#!/bin/sh\n"
+            @"TARGET='%@'\nSRC='%@'\n"
+            @"i=0\n"
+            @"while [ $i -lt 200 ]; do\n"
+            @"  /usr/bin/pgrep -x MonitorGent >/dev/null 2>&1 || break\n"
+            @"  sleep 0.2; i=$((i+1))\n"
+            @"done\n"
+            @"/bin/rm -rf \"$TARGET.new\"\n"
+            @"/usr/bin/ditto \"$SRC\" \"$TARGET.new\" || exit 1\n"
+            @"/usr/bin/xattr -cr \"$TARGET.new\" 2>/dev/null\n"
+            @"/bin/rm -rf \"$TARGET.old\"\n"
+            @"/bin/mv \"$TARGET\" \"$TARGET.old\" || { /bin/rm -rf \"$TARGET.new\"; exit 1; }\n"
+            @"/bin/mv \"$TARGET.new\" \"$TARGET\" || { /bin/mv \"$TARGET.old\" \"$TARGET\"; exit 1; }\n"
+            @"/bin/rm -rf \"$TARGET.old\"\n"
+            @"/usr/bin/open \"$TARGET\"\n",
+            target, staged];
+        NSError *we = nil;
+        if (![body writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:&we]) {
+            [self failWith:@"安装脚本写不进去"];
+            return;
+        }
+        [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @(0755)}
+                                         ofItemAtPath:script error:nil];
+
+        NSTask *t = [[NSTask alloc] init];
+        t.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+        t.arguments = @[script];
+        if (![t launchAndReturnError:&we]) {
+            [self failWith:@"安装脚本起不来"];
+            return;
+        }
+
+        self->_updateNote = @"正在替换 App，马上重启…";
+        [self notifyChange];
+
+        // 让脚本先跑起来，然后自己退出，由脚本完成替换并拉起新版
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [NSApp terminate:nil];
+        });
+    });
 }
 
 #pragma mark - 自检
@@ -296,6 +546,19 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
         [log appendFormat:@"  %@ 路径 ...%s → “%@”\n", pass ? @"✓" : @"✗",
                           strrchr(paths[i].path, '/') ?: paths[i].path, got];
     }
+
+    // 发布资产地址（按发版约定拼）
+    NSURL *a1 = [self assetURLForTag:@"v0.20.0" version:@"0.20.0"];
+    BOOL a1ok = [a1.absoluteString isEqualToString:
+                 @"https://github.com/baikaylyn/monitorgent/releases/download/v0.20.0/MonitorGent-0.20.0.dmg"];
+    if (!a1ok) ok = NO;
+    [log appendFormat:@"  %@ 资产地址 %@\n", a1ok ? @"✓" : @"✗", a1.absoluteString ?: @"nil"];
+
+    BOOL a2ok = ([self assetURLForTag:@"" version:@"1.0"] == nil) &&
+                ([self assetURLForTag:@"v1.0" version:@""] == nil) &&
+                ([self assetURLForTag:@"v1.0/x" version:@"1.0"] == nil);
+    if (!a2ok) ok = NO;
+    [log appendFormat:@"  %@ 空 tag / 空版本 / 含斜杠都拒绝\n", a2ok ? @"✓" : @"✗"];
 
     // 文案不能泄漏来源
     MGUpdate *u = [MGUpdate shared];

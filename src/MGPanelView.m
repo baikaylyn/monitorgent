@@ -643,8 +643,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         }
     }
 
-    // 传感器页「检查更新」按钮
-    if (_page == MGPageSensors && !NSIsEmptyRect(_updateRect) && NSPointInRect(p, _updateRect)) {
+    // 概览页「检查更新」按钮
+    if (_page == MGPageOverview && !NSIsEmptyRect(_updateRect) && NSPointInRect(p, _updateRect)) {
         if (self.onCheckUpdate) self.onCheckUpdate();
         return;
     }

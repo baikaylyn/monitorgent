@@ -226,40 +226,6 @@
         y = cardTop + cardH;
     }
 
-    // ---------- 更新（只有一个按钮，不暴露任何仓库信息） ----------
-    {
-        const CGFloat headH = 22, noteH = 14;
-        CGFloat cardH = kMGCardPad + headH + noteH + kMGCardPad;
-
-        CGFloat cardTop = y;
-        if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
-        CGFloat cy = cardTop + kMGCardPad;
-
-        NSString *title = self.updateTitle.length ? self.updateTitle : @"检查更新";
-        NSString *note = self.updateNote ?: @"";
-        NSColor *chipFill = self.updateHighlight
-            ? [MGAccentWarm() colorWithAlphaComponent:0.18]
-            : [[NSColor labelColor] colorWithAlphaComponent:0.06];
-        NSColor *chipText = self.updateHighlight ? MGAccentWarm() : secondary;
-
-        CGFloat pillW = 92, pillH = 20;
-        NSRect pill = NSMakeRect(x0 + cw - kMGCardPad - pillW, cy - 1, pillW, pillH);
-        _updateRect = pill;
-
-        if (draw) {
-            MGDrawText(@"更新", NSMakeRect(x0 + kMGCardPad, cy + 3, 80, 14), 10.5, secondary,
-                       NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            MGDrawText(note, NSMakeRect(x0 + kMGCardPad, cy + headH, innerW - pillW - 10, 13),
-                       8.5, tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
-
-            [chipFill setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:pillH / 2 yRadius:pillH / 2] fill];
-            MGDrawText(title, NSMakeRect(pill.origin.x, pill.origin.y + 3, pill.size.width, 14),
-                       9.5, chipText, NSFontWeightMedium, NSTextAlignmentCenter, NO);
-        }
-        y = cardTop + cardH;
-    }
-
     return y;
 }
 

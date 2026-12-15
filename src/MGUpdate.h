@@ -16,6 +16,9 @@ typedef NS_ENUM(NSInteger, MGUpdateStatus) {
     MGUpdateStatusUpToDate,
     MGUpdateStatusAvailable,
     MGUpdateStatusFailed,
+    MGUpdateStatusDownloading,      // 正在抓更新包
+    MGUpdateStatusInstalling,       // 正在替换 / 重启
+    MGUpdateStatusInstallFailed,    // 抓包或安装失败，可重试
 };
 
 @interface MGUpdate : NSObject
@@ -41,8 +44,17 @@ typedef NS_ENUM(NSInteger, MGUpdateStatus) {
 /// 用户点按钮时调用：无条件查一次
 - (void)checkNow;
 
-/// 有新版本时打开下载页（DMG 直链优先），没有就什么都不做
-- (void)openDownloadPage;
+/// 确认更新：抓 DMG → 校验版本 → 替换 App → 自动重启。全程不打开任何网页。
+- (void)startUpdate;
+
+/// 下载进度 0…1（仅 Downloading 期间有意义）
+@property (nonatomic, readonly) double progress;
+
+/// 更新过程里的附加说明（失败原因 / 下载量）
+@property (nonatomic, readonly, copy, nullable) NSString *updateNote;
+
+/// 更新包地址（按发版约定拼：releases/download/<tag>/MonitorGent-<ver>.dmg）
++ (nullable NSURL *)assetURLForTag:(NSString *)tag version:(NSString *)version;
 
 + (BOOL)isVersion:(NSString *)lhs newerThan:(NSString *)rhs;
 

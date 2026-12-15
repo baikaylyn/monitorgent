@@ -45,7 +45,7 @@
 /// 13 个指标全部覆盖：2+2+2+2+2+3 = 13，库里存的东西一条都不浪费。
 static const MGMetric kMGSlots[6][3] = {
     {MGMetricPower,      MGMetricCPULoad,        MGMetricCount},
-    {MGMetricCPUTemp,    MGMetricBatteryTemp,    MGMetricCount},
+    {MGMetricCPUTemp,    MGMetricBatteryTemp,    MGMetricFanRPM},
     {MGMetricMemoryUsed, MGMetricMemoryPressure, MGMetricCount},
     {MGMetricNetDown,    MGMetricNetUp,          MGMetricCount},
     {MGMetricDiskRead,   MGMetricDiskWrite,      MGMetricCount},
@@ -109,7 +109,8 @@ static NSColor *MGHistoryMetricColor(MGMetric m) {
         case MGMetricDiskWrite:      return MGAccentBatt();
         case MGMetricGPU:
         case MGMetricBattery:
-        case MGMetricBatteryHealth:  return MGAccentSystem();
+        case MGMetricBatteryHealth:
+        case MGMetricFanRPM:         return MGAccentSystem();
         default:                     return MGAccentPower();
     }
 }

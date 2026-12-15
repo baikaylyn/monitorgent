@@ -37,6 +37,7 @@ typedef NS_ENUM(NSInteger, MGStatusMode) {
     MGStatusModeIconOnly,
     MGStatusModeSystemCharge,   // 系统电量 %（CurrentCapacity，与系统设置一致）
     MGStatusModeHardwareCharge, // 硬件电量 %（电芯 raw 容量比）
+    MGStatusModeFanRPM,         // 风扇转速（无风扇机型不可选）
 };
 
 /// 压力胶囊右侧的副读数：图标固定是压力胶囊，这里决定温度/电池温度是否并排显示
@@ -104,12 +105,24 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGGaugeStyle _iconStyle;
     NSMutableArray<NSNumber *> *_fanHistory;
     NSMutableSet<NSNumber *> *_hiddenPages;   // 用户（或机型判断）关掉的页
+    BOOL _fanHandedBackForSleep;              // 睡前交还过，醒来只记日志、不自动接管
 }
 
 #pragma mark - 生命周期
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+    // 风扇：合盖 / 睡眠 / 关机前交还控制权（不管现在是不是手动模式，醒了都不抢）
+    NSNotificationCenter *nc = [[NSWorkspace sharedWorkspace] notificationCenter];
+    [nc addObserver:self selector:@selector(systemWillSleep:)
+               name:NSWorkspaceWillSleepNotification object:nil];
+    [nc addObserver:self selector:@selector(systemWillSleep:)
+               name:NSWorkspaceWillPowerOffNotification object:nil];
+    [nc addObserver:self selector:@selector(systemWillSleep:)
+               name:NSWorkspaceScreensDidSleepNotification object:nil];
+    [nc addObserver:self selector:@selector(systemDidWake:)
+               name:NSWorkspaceDidWakeNotification object:nil];
     // 0.9 起菜单栏组合固定为「压力胶囊 + 压力% + 电池温度计 + 温度°C」：
     // v3 强制迁移一次（v2 之前写入的值可能仍是「内存占用% + CPU 温度」，
     // 只判断 extra 是否为空不足以纠正，所以直接覆盖）。
@@ -743,8 +756,23 @@ static const CGFloat kMGStatusIconSize = 16;
     // 副读数可选在环右侧并排一个彩色温度计（CPU 或电池），颜色随温度分档。
     double usedFrac = s.memory.total ? (double)s.memory.used / (double)s.memory.total : 0;
     double pressurePct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct;
-    double ringFrac = (_mode == MGStatusModeMemoryPressure) ? pressurePct : usedFrac;
+    // 风扇模式：液柱 = 当前转速在量程里的位置，颜色跟 CPU 温度走（转得快本身不算坏事，热才算）
+    double fanFrac = 0;
+    if (s.fans.count > 0) {
+        double r = s.fans.fan[0].actualRPM, lo = s.fans.fan[0].minRPM, hi = s.fans.fan[0].maxRPM;
+        if (!isnan(r) && !isnan(lo) && !isnan(hi) && hi > lo) {
+            fanFrac = MAX(0.0, MIN(1.0, (r - lo) / (hi - lo)));
+        }
+    }
+    double ringFrac = (_mode == MGStatusModeMemoryPressure) ? pressurePct
+                    : (_mode == MGStatusModeFanRPM) ? fanFrac : usedFrac;
     int level = s.memory.pressure > 0 ? s.memory.pressure : 1;
+    if (_mode == MGStatusModeFanRPM) {
+        MGTempStat fp = s.tempStats.group[0], fe = s.tempStats.group[1];
+        double ft = fp.count ? fp.avg : s.temps.cpuP;
+        if (fe.count && (isnan(ft) || fe.avg > ft)) ft = fe.avg;
+        level = isnan(ft) ? 1 : (ft >= 80 ? 4 : (ft >= 62 ? 2 : 1));
+    }
 
     BOOL showThermo = (_extra == MGStatusExtraCPUTemp || _extra == MGStatusExtraBatteryTemp);
     BOOL batteryTemp = (_extra == MGStatusExtraBatteryTemp);
@@ -804,6 +832,17 @@ static const CGFloat kMGStatusIconSize = 16;
             ringText = isnan(s.battery.hardwarePercent) ? @"—"
                      : [NSString stringWithFormat:@"%.0f%%", s.battery.hardwarePercent];
             break;
+        case MGStatusModeFanRPM: {
+            double r = s.fans.count > 0 ? s.fans.fan[0].actualRPM : NAN;
+            if (isnan(r)) {
+                ringText = @"—rpm";
+            } else if (r >= 1000) {
+                ringText = [NSString stringWithFormat:@"%.1fk", r / 1000.0];
+            } else {
+                ringText = [NSString stringWithFormat:@"%.0f", r];
+            }
+            break;
+        }
     }
 
     // 第二段数字：温度计读数
@@ -822,7 +861,8 @@ static const CGFloat kMGStatusIconSize = 16;
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];
     if (ringText.length) {
         NSString *label = (_mode == MGStatusModeSystemCharge) ? @"系统电量"
-                        : (_mode == MGStatusModeHardwareCharge) ? @"硬件电量" : nil;
+                        : (_mode == MGStatusModeHardwareCharge) ? @"硬件电量"
+                        : (_mode == MGStatusModeFanRPM) ? @"风扇转速" : nil;
         [desc addObject:label ? [NSString stringWithFormat:@"%@ %@", label, ringText] : ringText];
     }
     if (tempText.length) [desc addObject:[NSString stringWithFormat:@"温度 %@", tempText]];
@@ -989,6 +1029,7 @@ static const CGFloat kMGStatusIconSize = 16;
         @[@"仅图标",     @(MGStatusModeIconOnly)],
         @[@"系统电量 %（推荐·与系统设置一致）", @(MGStatusModeSystemCharge)],
         @[@"硬件电量 %（电芯 raw 读数）",       @(MGStatusModeHardwareCharge)],
+        @[@"风扇转速（有风扇机型）",            @(MGStatusModeFanRPM)],
     ];
     for (NSArray *pair in modes) {
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
@@ -1001,6 +1042,9 @@ static const CGFloat kMGStatusIconSize = 16;
             item.toolTip = @"取系统报告的当前电量，与「系统设置 → 电池」显示一致。推荐。";
         } else if (item.tag == MGStatusModeHardwareCharge) {
             item.toolTip = @"取电芯 raw 容量比（AppleRawCurrentCapacity / AppleRawMaxCapacity），是硬件实测口径，可能与系统电量差 1–3 个百分点。";
+        } else if (item.tag == MGStatusModeFanRPM) {
+            item.toolTip = @"液柱高度 = 当前转速在 F0Mn–F0Mx 里的位置，颜色跟 CPU 温度走。没有风扇的机型（FNum = 0）这一项不可选。";
+            if (_lastSnapshot.fans.count <= 0) item.enabled = NO;
         }
         [displayMenu addItem:item];
     }
@@ -1274,6 +1318,30 @@ static const CGFloat kMGStatusIconSize = 16;
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:subtitle action:nil keyEquivalent:@""];
     item.enabled = NO;
     return item;
+}
+
+#pragma mark - 睡眠 / 合盖前交还
+
+/// 合盖、睡眠、关机前把控制权还给 macOS：醒来不抢、不带着「定速 20%」进睡眠。
+/// 现在执行层还不能写 SMC，这一步只改状态机并记事件；等 helper 接上，同一处会顺带把目标值写回。
+- (void)systemWillSleep:(NSNotification *)note {
+    MGFanControl *fc = [MGFanControl shared];
+    if (fc.dustActive) {
+        // 除尘期间睡了：直接中止，别让醒来后还在满速
+        [fc handbackToSystemWithReason:@"除尘中途系统睡眠"];
+        return;
+    }
+    if (fc.mode != MGFanModeAuto) {
+        [fc handbackToSystemWithReason:@"系统即将睡眠 / 合盖"];
+        _fanHandedBackForSleep = YES;
+    }
+}
+
+- (void)systemDidWake:(NSNotification *)note {
+    if (!_fanHandedBackForSleep) return;
+    _fanHandedBackForSleep = NO;
+    // 醒来保持系统自动：刚醒的机器最烫，这时候接管定速反而是最糟的选择
+    NSLog(@"[fan] 已唤醒，保持系统自动控制（不自动恢复接管）");
 }
 
 - (void)changeMode:(NSMenuItem *)sender {

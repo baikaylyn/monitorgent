@@ -44,6 +44,19 @@ typedef struct {
 @property (nonatomic) MGFanMode mode;
 @property (nonatomic) double manualPercent;
 
+/// 最近一条事件（接管 / 交还 / 高温回退 / 除尘），风扇页页脚直接显示它。
+/// nil = 这次运行还没发生过任何状态变化。
+@property (nonatomic, readonly, nullable, copy) NSString *lastEventText;
+
+/// 交还系统控制：mode 回 auto 并记录原因（睡眠前、合盖、用户点恢复都走这里）。
+/// 执行层可用时还要真的把 F{i}Tg 写回系统值，这一层现在只改状态。
+- (void)handbackToSystemWithReason:(NSString *)reason;
+
+/// 除尘：短时间把风扇拉到上限再恢复原模式（3–30 秒，默认 10 秒）。
+/// 执行层不可用时只记事件、只走 dry-run，返回 YES 表示「已排程」，不代表真的转了。
+- (BOOL)startDustBurst:(NSTimeInterval)seconds;
+@property (nonatomic, readonly) BOOL dustActive;
+
 /// 默认曲线：50°C 起转、95°C 全速
 + (NSArray<NSValue *> *)defaultCurve;
 /// 曲线插值：给定温度返回 0–100 的百分比（线性，超出端点取端点值）

@@ -14,6 +14,7 @@
 //
 
 #import "MGPanelViewInternal.h"
+#import "MGFanControl.h"
 
 @implementation MGPanelView (Fan)
 
@@ -262,7 +263,10 @@ static double MGFanHeatFrac(double t) {
     // ---------- 调速：只读说明 ----------
     {
         const CGFloat titleH = 16, bodyH = 30;
-        CGFloat cardH = kMGCardPad + titleH + bodyH + kMGCardPad;
+        // 有事件（接管 / 交还 / 高温回退 / 除尘）就多一行，别把它塞进原来的两行正文里
+        NSString *event = [MGFanControl shared].lastEventText;
+        const CGFloat eventH = event.length ? 14 : 0;
+        CGFloat cardH = kMGCardPad + titleH + bodyH + eventH + kMGCardPad;
         CGFloat cardTop = y;
         if (draw) {
             MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
@@ -287,6 +291,12 @@ static double MGFanHeatFrac(double t) {
             MGDrawText(@"等有风扇的机器验证通过再放出，现在不影响以上读数。",
                        NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 13), 9.5, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
+
+            if (event.length) {
+                MGDrawText([@"最近 · " stringByAppendingString:event],
+                           NSMakeRect(x0 + kMGCardPad, cy + 30, innerW, 12), 9,
+                           MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
         }
         y = cardTop + cardH;
     }

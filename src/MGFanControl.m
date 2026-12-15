@@ -13,6 +13,12 @@ static NSString *const kMGFanModeKey        = @"MGFanMode";
 static NSString *const kMGFanManualPctKey   = @"MGFanManualPercent";
 static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
 
+@interface MGFanControl ()
+@property (nonatomic, copy, nullable) NSString *lastEventText;
+@property (nonatomic) BOOL dustActive;
+@property (nonatomic) MGFanMode dustPreviousMode;
+@end
+
 @implementation MGFanControl
 
 + (instancetype)shared {
@@ -39,6 +45,48 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
 
 - (BOOL)experimentalEnabled {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kMGFanExperimentKey];
+}
+
+/// 记一条事件：风扇页页脚、以后的告警卡片都读这一个字符串
+- (void)noteEvent:(NSString *)text {
+    self.lastEventText = text;
+    NSLog(@"[fan] %@", text);
+}
+
+- (void)handbackToSystemWithReason:(NSString *)reason {
+    BOOL wasManual = (_mode != MGFanModeAuto);
+    _mode = MGFanModeAuto;
+    [[NSUserDefaults standardUserDefaults] setInteger:MGFanModeAuto forKey:kMGFanModeKey];
+    if (wasManual) {
+        [self noteEvent:[NSString stringWithFormat:@"交还系统 · %@", reason]];
+    } else {
+        [self noteEvent:[NSString stringWithFormat:@"本就在系统自动 · %@", reason]];
+    }
+}
+
+- (BOOL)startDustBurst:(NSTimeInterval)seconds {
+    if (_dustActive) return NO;
+    if (seconds < 3)  seconds = 3;
+    if (seconds > 30) seconds = 30;
+
+    self.dustActive = YES;
+    self.dustPreviousMode = _mode;
+    [self noteEvent:[NSString stringWithFormat:@"除尘开始 · 满速 %.0f 秒", seconds]];
+    if (!self.executorAvailable) {
+        NSLog(@"[fan] dry-run 除尘：目标 F0Tg = F0Mx，%.0f 秒后恢复（本机未写 SMC）", seconds);
+    }
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        MGFanControl *s = weakSelf;
+        if (!s) return;
+        s.dustActive = NO;
+        NSString *back = (s.dustPreviousMode == MGFanModeAuto) ? @"系统自动"
+                       : (s.dustPreviousMode == MGFanModeManual ? @"定速" : @"温控曲线");
+        [s noteEvent:[NSString stringWithFormat:@"除尘结束 · 恢复%@", back]];
+    });
+    return YES;
 }
 
 - (void)setMode:(MGFanMode)mode {
@@ -254,6 +302,36 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     for (double t = -10; t <= 150; t += 5.0) {
         double p = [self percentForTemperature:t curve:curve];
         if (p < 0 || p > 100) { printf("  ✗ 曲线输出越界 %.1f\n", p); ok = NO; break; }
+    }
+
+    // 状态机：交还 / 除尘（会改 NSUserDefaults，测完还原，别弄坏用户设置）
+    {
+        MGFanControl *fc = [self shared];
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        MGFanMode saved = fc.mode;
+        double savedPct = fc.manualPercent;
+
+        fc.mode = MGFanModeManual;
+        fc.manualPercent = 40;
+        [fc handbackToSystemWithReason:@"自检"];
+        if (fc.mode != MGFanModeAuto) { printf("  ✗ 交还后应回到系统自动\n"); ok = NO; }
+        if (![fc.lastEventText containsString:@"交还系统"]) {
+            printf("  ✗ 交还未记事件\n"); ok = NO;
+        }
+
+        BOOL first = [fc startDustBurst:3];
+        BOOL second = [fc startDustBurst:3];
+        if (!first || second) { printf("  ✗ 除尘应只允许排程一次\n"); ok = NO; }
+        if (!fc.dustActive) { printf("  ✗ 除尘排程后应处于激活态\n"); ok = NO; }
+        if (![[fc.lastEventText description] containsString:@"除尘"]) {
+            printf("  ✗ 除尘未记事件\n"); ok = NO;
+        }
+        // 越界秒数应被钳到 3–30
+        if ([fc startDustBurst:0]) { printf("  ✗ 除尘期间的重复请求应被拒绝\n"); ok = NO; }
+
+        fc.mode = saved;
+        fc.manualPercent = savedPct;
+        (void)d;
     }
 
     // 执行层必须还没接上——接上却忘了改 UI 会很糟糕，这里做个提醒

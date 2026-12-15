@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, MGMetric) {
     MGMetricBatteryTemp,      // °C     电池温度
     MGMetricBatteryHealth,    // %      电池健康度
     MGMetricGPU,              // %      GPU 利用率
+    MGMetricFanRPM,           // RPM    风扇转速（无风扇机型恒为 NAN）
     MGMetricCount
 };
 

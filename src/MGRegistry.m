@@ -9,19 +9,19 @@
 static NSString *const kMGKeys[MGMetricCount] = {
     @"power", @"cputemp", @"cpuload", @"memused", @"mempressure",
     @"netdown", @"netup", @"diskread", @"diskwrite",
-    @"battery", @"batterytemp", @"batteryhealth", @"gpu",
+    @"battery", @"batterytemp", @"batteryhealth", @"gpu", @"fanrpm",
 };
 
 static NSString *const kMGTitles[MGMetricCount] = {
     @"整机功率", @"CPU 温度", @"CPU 占用", @"内存占用", @"内存压力",
     @"网络下行", @"网络上行", @"磁盘读取", @"磁盘写入",
-    @"电池电量", @"电池温度", @"电池健康", @"GPU 占用",
+    @"电池电量", @"电池温度", @"电池健康", @"GPU 占用", @"风扇转速",
 };
 
 static NSString *const kMGUnits[MGMetricCount] = {
     @"W", @"°C", @"%", @"%", @"%",
     @"B/s", @"B/s", @"B/s", @"B/s",
-    @"%", @"°C", @"%", @"%",
+    @"%", @"°C", @"%", @"%", @"RPM",
 };
 
 NSString *MGMetricKey(MGMetric m) {
@@ -85,6 +85,11 @@ double MGMetricValue(MGMetric m, MGSnapshot *s) {
         case MGMetricGPU:
             return s.gpuUtil < 0 ? NAN : s.gpuUtil * 100.0;
 
+        case MGMetricFanRPM:
+            // 无风扇机型（FNum = 0）没有值，如实给 NAN，不要编 0
+            if (s.fans.count <= 0) return NAN;
+            return s.fans.fan[0].actualRPM;
+
         default:
             return NAN;
     }
@@ -98,6 +103,8 @@ NSString *MGMetricFormat(MGMetric m, double v) {
         case MGMetricCPUTemp:
         case MGMetricBatteryTemp:
             return [NSString stringWithFormat:@"%.1f °C", v];
+        case MGMetricFanRPM:
+            return [NSString stringWithFormat:@"%.0f RPM", v];
         case MGMetricNetDown:
         case MGMetricNetUp:
         case MGMetricDiskRead:

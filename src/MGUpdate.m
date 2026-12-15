@@ -457,8 +457,15 @@ didCompleteWithError:(NSError *)error {
             @"/bin/mv \"$TARGET\" \"$TARGET.old\" || { /bin/rm -rf \"$TARGET.new\"; exit 1; }\n"
             @"/bin/mv \"$TARGET.new\" \"$TARGET\" || { /bin/mv \"$TARGET.old\" \"$TARGET\"; exit 1; }\n"
             @"/bin/rm -rf \"$TARGET.old\"\n"
-            @"/usr/bin/open \"$TARGET\"\n",
-            target, staged];
+            @"LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister\n"
+            @"[ -x \"$LSREG\" ] && \"$LSREG\" -f \"$TARGET\" >/dev/null 2>&1\n"
+            @"sleep 0.6\n"
+            @"if ! /usr/bin/open -a \"$TARGET\"; then\n"
+            @"  \"$TARGET/Contents/MacOS/MonitorGent\" >/dev/null 2>&1 &\n"
+            @"fi\n"
+            @"sleep 1\n"
+            @"/bin/rm -rf \"$SRC\" \"%@\" 2>/dev/null\n",
+            target, staged, dmg];
         NSError *we = nil;
         if (![body writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:&we]) {
             [self failWith:@"安装脚本写不进去"];

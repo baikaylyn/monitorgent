@@ -6,6 +6,7 @@
 #import "MGProcWatch.h"
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <libproc.h>
 #import <math.h>
 #import "MGTheme.h"
 
@@ -26,6 +27,9 @@ static NSSet<NSString *> *MGWhitelist(void) {
             @"cloudd", @"bird", @"sharingd", @"rapportd", @"nsurlsessiond",
             @"Backup and Sync", @"Google Chrome Helper", @"Safari", @"DoubaoWork",
             @"Doubao", @"Terminal", @"iTerm2", @"sshd", @"tmux",
+            // 自己天天开着、本身就要联网渲染的工具（WebKit / Electron 系）
+            @"DoubaoWork Browser", @"WorkGent", @"WorkBuddy", @"WorkBuddy Helper",
+            @"ClearGent", @"FlClash", @"WeChat", @"wechatwebdevtools",
         ]];
     });
     return set;
@@ -43,32 +47,45 @@ BOOL MGProcWatchIsWhitelisted(NSString *name) {
 
 #pragma mark - 评分
 
+// 绝对功率门槛：1 W 以下的后台进程，就算「超自身基线 20 倍」也烧不热一台 Mac
+static const double kMGProcMinWatts   = 1.0;
+// 热量证据门槛：没到 2.5 W、整机也没在升温时，分数封顶 45（不进历史卡的告警态、不点亮黄点）
+static const double kMGProcHeatWatts  = 2.5;
+static const double kMGProcHeatSlope  = 3.0;
+static const double kMGProcHeatCeil   = 45.0;
+
 double MGProcAnomalyScore(double watts, double baseline, double sustained,
                           BOOL background, double tempSlopeC, BOOL whitelisted) {
-    // 噪声地板：实测空闲 App 的计费能耗在 0.02–0.07 W 量级，低于 0.20 W 的
-    // 波动没有意义（乘个倍数也能「超基线 10 倍」），直接不参与判定
-    if (!(watts >= 0.20)) return 0;
+    // 噪声地板：实测空闲 App 的计费能耗在 0.02–0.07 W 量级，低于 1 W 的波动
+    // 既不会让机身变热，也不值得提醒——这一条挡掉了九成「浏览器渲染进程在动」的误报
+    if (!(watts >= kMGProcMinWatts)) return 0;
 
     double score = 0;
 
-    // 有基线就按倍数判；基线只在极安静时才学，所以哪怕先验 0.08 W 也可靠
+    // 有基线就按倍数判；门槛比早期版本抬高（原 2/4/8），因为 0.4 W 级的进程
+    // 正常干点活就能翻到 1.5 W，那不是偷跑
     if (baseline >= 0.05) {
         double r = watts / baseline;
-        if (r >= 8.0)      score += 55;
-        else if (r >= 4.0) score += 40;
-        else if (r >= 2.0) score += 25;
+        if (r >= 10.0)     score += 55;
+        else if (r >= 6.0) score += 40;
+        else if (r >= 3.0) score += 25;
     } else if (watts >= 1.5) {
-        // 没基线（刚启动/刚装）时的绝对兜底：后台 1.5 W 已经不小声了
+        // 没基线（刚启动/刚装）时的绝对兜底
         score += 25;
     }
 
     if (sustained >= 60) score += 15;
     if (background) score += 20;
-    if (!isnan(tempSlopeC) && tempSlopeC > 3.0) score += 15;
+    BOOL hot = (!isnan(tempSlopeC) && tempSlopeC > kMGProcHeatSlope);
+    if (hot) score += 15;
     if (whitelisted) score -= 20;
 
     if (score < 0) score = 0;
     if (score > 100) score = 100;
+
+    // 热量护栏：告警级（>45）必须有热量证据——2.5 W 以上的持续功耗，或整机确实在升温。
+    // 这条是「一直在动但不发热」的进程不再被反复报警的最后一道闸
+    if (score > kMGProcHeatCeil && !(watts >= kMGProcHeatWatts || hot)) score = kMGProcHeatCeil;
     return score;
 }
 
@@ -97,6 +114,23 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
     return set;
 }
 
+/// 祖先里有「看得见」的进程时也算你看得见：DoubaoWork Browser Helper、
+/// WeChatAppEx 这类子进程自己没有 layer-0 窗口，窗口挂在父 App 上，
+/// 早先被一律当成「后台偷跑」，是最大的一类误报来源
+static BOOL MGPIDHasVisibleAncestor(pid_t pid, NSSet<NSNumber *> *visible) {
+    pid_t cur = pid;
+    for (int i = 0; i < 12 && cur > 1; i++) {
+        struct proc_bsdinfo bsd;
+        memset(&bsd, 0, sizeof(bsd));
+        if (proc_pidinfo(cur, PROC_PIDTBSDINFO, 0, &bsd, sizeof(bsd)) <= 0) return NO;
+        pid_t pp = (pid_t)bsd.pbi_ppid;
+        if (pp <= 1) return NO;
+        if ([visible containsObject:@(pp)]) return YES;
+        cur = pp;
+    }
+    return NO;
+}
+
 #pragma mark - 实现
 
 @implementation MGProcWatch {
@@ -104,6 +138,7 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
 
     NSMutableDictionary<NSString *, NSNumber *> *_baseline;    // 名称 → 基线瓦（EMA）
     NSMutableDictionary<NSString *, NSNumber *> *_sustained;   // 名称 → 已持续秒
+    NSMutableDictionary<NSString *, NSNumber *> *_sustainedPID;// 名称 → 累计时的 pid
     NSMutableDictionary<NSString *, NSNumber *> *_lastNotify;  // 名称 → 上次提醒墙钟
     NSTimeInterval _lastIngest;
 
@@ -130,6 +165,7 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
     _path = [path copy];
     _baseline = [NSMutableDictionary dictionary];
     _sustained = [NSMutableDictionary dictionary];
+    _sustainedPID = [NSMutableDictionary dictionary];
     _lastNotify = [NSMutableDictionary dictionary];
     _recentNames = [NSMutableArray array];
     _day = [self todayKey];
@@ -214,7 +250,8 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
         double watts = p.hasEnergy ? p.energyWatts : -1;
         if (watts < 0) continue;                 // 拿不到能耗的（root/他人）不参与打分
 
-        BOOL bg = ![visible containsObject:@(p.pid)];
+        BOOL bg = ![visible containsObject:@(p.pid)] &&
+                  !MGPIDHasVisibleAncestor(p.pid, visible);
         BOOL wl = MGProcWatchIsWhitelisted(p.name);
 
         NSNumber *bn = _baseline[p.name];
@@ -227,20 +264,32 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
         // 先算不加「持续」分的部分，用来决定要不要累计持续时长
         double preScore = MGProcAnomalyScore(watts, baseline, 0, bg, tempSlopeC, wl);
         double sus = _sustained[p.name] ? _sustained[p.name].doubleValue : 0;
+        // 同名进程换了个 pid（渲染进程重建很常见）时不继承别人的持续时长，
+        // 否则「同一族里冒出一个新的」会直接被算成「已经持续几分钟」
+        NSNumber *sPID = _sustainedPID[p.name];
+        if (sus > 0 && sPID && sPID.intValue != p.pid) sus = 0;
         if (preScore >= 40) {
             sus += dt;
         } else {
             // 掉下去的帧不清零，只按时间衰减：能耗是抖的，一次低谷不该把攒下的持续时长全归零
             sus = MAX(0.0, sus - dt);
         }
-        if (sus > 0) _sustained[p.name] = @(sus);
-        else [_sustained removeObjectForKey:p.name];
+        if (sus > 0) {
+            _sustained[p.name] = @(sus);
+            _sustainedPID[p.name] = @(p.pid);
+        } else {
+            [_sustained removeObjectForKey:p.name];
+            [_sustainedPID removeObjectForKey:p.name];
+        }
 
         double score = MGProcAnomalyScore(watts, baseline, sus, bg, tempSlopeC, wl);
 
-        // 基线只学「正常时」的样子：异常期间学习会把基线养胖，以后就判不出来了
-        if (score < 25) {
-            double learned = baseline * 0.8 + watts * 0.2;
+        // 基线只学「不到告警级」的样子：一旦进入 ≥50 就停止学习，避免把异常养胖；
+        // 但 25–49 这段（有信号、还不值得提醒）仍慢速学，否则一个「一直在动」的进程
+        // 会永远卡在 45 上下，用户看到的就是「一直异常但好像也没干什么」
+        if (score < 50) {
+            double a = (score < 25) ? 0.2 : 0.05;      // 越接近告警学得越慢
+            double learned = baseline * (1 - a) + watts * a;
             _baseline[p.name] = @(MAX(0.08, learned));
         }
 
@@ -275,7 +324,10 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
 
     // 进程消失了就把持续计时清掉
     for (NSString *n in _sustained.allKeys) {
-        if (![seen containsObject:n]) [_sustained removeObjectForKey:n];
+        if (![seen containsObject:n]) {
+            [_sustained removeObjectForKey:n];
+            [_sustainedPID removeObjectForKey:n];
+        }
     }
 
     _top = best;
@@ -342,14 +394,16 @@ static NSSet<NSNumber *> *MGVisiblePIDs(void) {
     NSMutableString *log = [NSMutableString stringWithString:@"[后台异常评分]\n"];
 
     struct { double w, b, sus, slope; BOOL bg, wl; double expect; NSString *what; } cases[] = {
-        {0.10, 0.50, 0,   NAN, NO,  NO,  0, @"安静进程：低于基线，0 分"},
-        {0.15, 0.05, 300, NAN, YES, NO,  0, @"低于 0.20 W 噪声地板，再久也不判"},
-        {1.00, 0.40, 0,   NAN, NO,  NO,  25, @"2.5 倍基线，前台 → 25"},
-        {1.00, 0.40, 0,   NAN, YES, NO,  45, @"同上但后台 → 45"},
-        {2.00, 0.40, 120, NAN, YES, NO,  75, @"5 倍基线 + 后台 + 持续 2 分钟 → 75"},
-        {4.00, 0.40, 120, 5.0, YES, NO,  100, @"10 倍 + 后台 + 持续 + 升温，封顶 100"},
-        {2.00, 0.40, 120, NAN, YES, YES, 55, @"同上但白名单 → 扣 20"},
-        {1.60, NAN,  0,   NAN, YES, NO,  45, @"没基线：1.6 W 绝对兜底 25 + 后台 20"},
+        {0.10, 0.50, 0,   NAN, NO,  NO,  0, @"安静进程：低于 1 W 绝对门槛，0 分"},
+        {0.15, 0.05, 300, NAN, YES, NO,  0, @"低于 1 W 门槛，再久也不判"},
+        {1.25, 0.40, 0,   NAN, NO,  NO,  25, @"3.1 倍基线，前台 → 25"},
+        {1.65, 0.43, 0,   NAN, YES, NO,  45, @"1.65 W 的后台渲染进程：不到 2.5 W，封顶 45（不再点亮黄点）"},
+        {2.00, 0.40, 120, NAN, YES, NO,  45, @"2 W + 后台 + 持续：仍封顶 45，没有热量证据"},
+        {3.00, 0.40, 120, NAN, YES, NO,  75, @"7.5 倍 + 后台 + 持续，且 ≥2.5 W → 75"},
+        {5.00, 0.40, 120, 5.0, YES, NO,  100, @"12.5 倍 + 后台 + 持续 + 升温，封顶 100"},
+        {3.00, 0.40, 120, NAN, YES, YES, 55, @"同上但白名单 → 扣 20"},
+        {1.60, NAN,  0,   NAN, YES, NO,  45, @"没基线：1.6 W 绝对兜底 25 + 后台 20，仍封顶 45"},
+        {2.60, 0.40, 60,  4.0, YES, NO,  90, @"2.6 W（6.5 倍）+ 后台 + 持续 + 升温 → 90"},
     };
 
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

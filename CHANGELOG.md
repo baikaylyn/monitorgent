@@ -2,6 +2,16 @@
 
 ## 未发布
 
+## 0.26.1 — 2026-12-16
+
+修复 0.26.0「一键安装调速组件后仍不可用」：执行层改用社区提交的看门狗方案（`MaoYo42/monitorgent` 的 `feat/fan-control`）。
+
+- **关键修复：先写 `Ftst=0` 再接管 `F{i}Md=1`**（Apple Silicon 需解锁 fan test 模式才允许写 `F{i}Md` / `F{i}Tg`），写入失败会等待重试
+- 通信从 XPC 换成 Unix Socket `/var/run/com.wilkins.monitorgent.fanhelper.sock` + 一行 JSON（`ping` / `setAuto` / `setTargetRPM`），安装脚本写入 `--owner-uid`，组件用 `getpeereid` 只接受同用户或 root
+- 组件内置独立看门狗：35 秒没收到心跳，或 SoC 温度 ≥ 96 °C，自动恢复所有风扇为系统自动；收到 SIGTERM/SIGINT 同样恢复
+- 恢复系统控制 / 高温回退 / 退出 App 统一发 `setAuto`（清 `F{i}Md=0` 且 `Ftst=0`）
+- 仍未在有风扇真机上验证，欢迎反馈
+
 ## 0.26.0 — 2026-12-16
 
 风扇真的能控了：**新增特权组件（root 特权组件）**，装上之后风扇页解锁三档调速；默认仍是系统自动，不装也能像以前一样只读。

@@ -7,20 +7,22 @@
 //
 
 #import "MGFanControl.h"
-#import "MGFanHelperProtocol.h"
 #import <math.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 static NSString *const kMGFanModeKey        = @"MGFanMode";
 static NSString *const kMGFanManualPctKey   = @"MGFanManualPercent";
 static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
 
 @interface MGFanControl () {
-    NSXPCConnection *_conn;
     BOOL _executorAvailable;
     BOOL _lastSentValid;
     MGFanMode _lastSentMode;
-    double _lastSentRPM[4];
     BOOL _installing;
+    NSTimeInterval _lastHeartbeatAt;
+    double _targetRPM;
 }
 @property (nonatomic, copy, nullable) NSString *lastEventText;
 @property (nonatomic, readwrite, nullable, copy) NSString *lastExecutorError;
@@ -48,11 +50,13 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     return self;
 }
 
+static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.fanhelper.sock";
+
 - (BOOL)executorAvailable { return _executorAvailable; }
 
 - (void)setExecutorAvailableInternal:(BOOL)available error:(nullable NSString *)err {
     BOOL changed = (_executorAvailable != available) ||
-                   !((_lastExecutorError ?: @"") == (err ?: @"") || [_lastExecutorError isEqualToString:err]);
+                   !((_lastExecutorError == err) || [_lastExecutorError isEqualToString:err]);
     _executorAvailable = available;
     if (changed) {
         self.lastExecutorError = err;
@@ -60,7 +64,7 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     }
 }
 
-#pragma mark - 执行层：XPC 连接
+#pragma mark - 执行层：Unix Socket（辅助程序是朋友提交的看门狗实现）
 
 + (NSString *)helperInstallPath {
     return @"/Library/PrivilegedHelperTools/com.wilkins.monitorgent.fanhelper";
@@ -69,67 +73,72 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     return @"/Library/LaunchDaemons/com.wilkins.monitorgent.fanhelper.plist";
 }
 
-- (NSXPCConnection *)connection {
-    if (_conn) return _conn;
-    NSXPCConnection *c = [[NSXPCConnection alloc] initWithMachServiceName:kMGFanHelperMach
-                                                                  options:NSXPCConnectionPrivileged];
-    c.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(MGFanHelperProtocol)];
-    __weak typeof(self) weakSelf = self;
-    c.invalidationHandler = ^{
-        MGFanControl *s = weakSelf;
-        if (!s) return;
-        s->_conn = nil;
-        [s setExecutorAvailableInternal:NO error:nil];
-    };
-    c.interruptionHandler = ^{
-        MGFanControl *s = weakSelf;
-        if (!s) return;
-        [s setExecutorAvailableInternal:NO error:@"与组件的连接中断"];
-    };
-    [c resume];
-    _conn = c;
-    return c;
+/// 发一条 JSON 给 root 看门狗助手（一行一条，读回一行 JSON）。失败返回 nil。
+- (nullable NSDictionary *)sendHelperJSON:(NSDictionary *)req errorOut:(NSString *_Nullable *_Nullable)errOut {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) { if (errOut) *errOut = @"无法创建套接字"; return nil; }
+
+    struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    struct sockaddr_un addr = {0};
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, kMGFanHelperSocket.UTF8String, sizeof(addr.sun_path) - 1);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        if (errOut) *errOut = @"组件未连接";
+        return nil;
+    }
+
+    NSData *body = [NSJSONSerialization dataWithJSONObject:req options:0 error:nil];
+    NSMutableData *out = [body mutableCopy] ?: [NSMutableData data];
+    uint8_t nl = '\n';
+    [out appendBytes:&nl length:1];
+    const uint8_t *bytes = out.bytes;
+    size_t left = out.length;
+    while (left > 0) {
+        ssize_t n = write(fd, bytes, left);
+        if (n <= 0) break;
+        bytes += n; left -= (size_t)n;
+    }
+
+    NSMutableData *in = [NSMutableData data];
+    uint8_t buf[512];
+    while (1) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n <= 0) break;
+        [in appendBytes:buf length:(NSUInteger)n];
+        if (memchr(buf, '\n', (size_t)n) || in.length > 8192) break;
+    }
+    close(fd);
+
+    NSDictionary *resp = [NSJSONSerialization JSONObjectWithData:in options:0 error:nil];
+    if (![resp isKindOfClass:[NSDictionary class]]) {
+        if (errOut) *errOut = @"组件无响应";
+        return nil;
+    }
+    return resp;
 }
 
 - (void)refreshExecutorAvailabilityWithCompletion:(void (^)(BOOL))completion {
-    // 先看文件在不在：没装就别去连，免得在系统日志里刷错误
-    if (![[NSFileManager defaultManager] fileExistsAtPath:[MGFanControl helperInstallPath]]) {
+    BOOL socketExists = [[NSFileManager defaultManager] fileExistsAtPath:kMGFanHelperSocket];
+    if (!socketExists) {
         [self setExecutorAvailableInternal:NO error:nil];
         if (completion) completion(NO);
         return;
     }
-    NSXPCConnection *c = [self connection];
-    id<MGFanHelperProtocol> proxy = [c remoteObjectProxyWithErrorHandler:^(NSError *e) {
-        // 组件还没启动 / 没授权：按不可用处理
-        __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            MGFanControl *s = weakSelf;
-            if (!s) return;
-            [s setExecutorAvailableInternal:NO error:@"组件未响应，请重新安装调速组件"];
-            if (completion) completion(NO);
-        });
-    }];
-    __block BOOL done = NO;
     __weak typeof(self) weakSelf = self;
-    [proxy pingWithReply:^(int version, int fanCount) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *err = nil;
+        NSDictionary *resp = [self sendHelperJSON:@{@"action": @"ping"} errorOut:&err];
+        BOOL ok = [resp[@"ok"] boolValue];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (done) return;
-            done = YES;
             MGFanControl *s = weakSelf;
             if (!s) return;
-            [s setExecutorAvailableInternal:(version >= 1 && fanCount > 0) error:nil];
-            if (completion) completion(s.executorAvailable);
+            [s setExecutorAvailableInternal:ok error:ok ? nil : (err ?: @"组件未响应")];
+            if (completion) completion(ok);
         });
-    }];
-    // 兜底超时：XPC 没回音也别让界面一直卡在「检测中」
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (done) return;
-        done = YES;
-        MGFanControl *s = weakSelf;
-        if (!s) return;
-        [s setExecutorAvailableInternal:NO error:@"组件未响应"];
-        if (completion) completion(NO);
     });
 }
 
@@ -142,17 +151,18 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     }
     _installing = YES;
 
-    NSString *label = kMGFanHelperLabel;
+    NSString *label = @"com.wilkins.monitorgent.fanhelper";
+    NSString *helperDst = [MGFanControl helperInstallPath];
+    NSString *plistDst = [MGFanControl helperPlistPath];
     NSString *plist = [NSString stringWithFormat:
         @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
          "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
          "<plist version=\"1.0\"><dict>\n"
          "<key>Label</key><string>%@</string>\n"
-         "<key>ProgramArguments</key><array><string>%@</string></array>\n"
-         "<key>MachServices</key><dict><key>%@</key><true/></dict>\n"
+         "<key>ProgramArguments</key><array><string>%@</string><string>--owner-uid</string><string>%u</string></array>\n"
          "<key>RunAtLoad</key><true/>\n"
          "<key>KeepAlive</key><true/>\n"
-         "</dict></plist>\n", label, [MGFanControl helperInstallPath], kMGFanHelperMach];
+         "</dict></plist>\n", label, helperDst, (unsigned)getuid()];
     NSString *tmpPlist = [NSTemporaryDirectory() stringByAppendingPathComponent:@"mg-fanhelper.plist"];
     [plist writeToFile:tmpPlist atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 
@@ -160,20 +170,18 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
         @"#!/bin/sh\n"
          "set -e\n"
          "mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons\n"
+         "launchctl bootout system/%@ >/dev/null 2>&1 || true\n"
          "cp -f '%@' '%@'\n"
          "chown root:wheel '%@'\n"
          "chmod 755 '%@'\n"
          "cp -f '%@' '%@'\n"
          "chown root:wheel '%@'\n"
          "chmod 644 '%@'\n"
-         "launchctl bootout system/%@ >/dev/null 2>&1 || true\n"
+         "launchctl enable system/%@ >/dev/null 2>&1 || true\n"
          "launchctl bootstrap system '%@'\n"
-         "launchctl enable system/%@ >/dev/null 2>&1 || true\n",
-        src, [MGFanControl helperInstallPath],
-        [MGFanControl helperInstallPath], [MGFanControl helperInstallPath],
-        tmpPlist, [MGFanControl helperPlistPath],
-        [MGFanControl helperPlistPath], [MGFanControl helperPlistPath],
-        label, [MGFanControl helperPlistPath], label];
+         "sleep 1\n",
+        label, src, helperDst, helperDst, helperDst,
+        tmpPlist, plistDst, plistDst, plistDst, label, plistDst];
     NSString *tmpScript = [NSTemporaryDirectory() stringByAppendingPathComponent:@"mg-install-fanhelper.sh"];
     [script writeToFile:tmpScript atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 
@@ -187,9 +195,9 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
         NSPipe *errPipe = [NSPipe pipe];
         task.standardError = errPipe;
         task.standardOutput = [NSPipe pipe];
-        NSString *errText = @"";
         NSError *launchErr = nil;
         BOOL ran = [task launchAndReturnError:&launchErr];
+        NSString *errText = @"";
         if (ran) {
             [task waitUntilExit];
             NSData *d = [errPipe.fileHandleForReading readDataToEndOfFile];
@@ -206,8 +214,7 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
                 if (completion) completion(NO, cancelled ? @"已取消管理员授权" : @"安装失败，请检查管理员密码后重试");
                 return;
             }
-            // 等 launchd 把组件拉起来，再确认一次
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 [s refreshExecutorAvailabilityWithCompletion:^(BOOL ok) {
                     if (completion) completion(ok, ok ? @"调速组件已安装，可以开始控制风扇" : @"组件已安装但未响应，请重启 App 再试");
@@ -219,17 +226,18 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
 
 - (void)sendAllAutoWithCompletion:(nullable void (^)(BOOL ok, NSString *msg))completion {
     _lastSentValid = NO;
-    if (!_conn && !_executorAvailable) {
+    if (!_executorAvailable) {
         if (completion) completion(NO, @"组件未连接");
         return;
     }
-    id<MGFanHelperProtocol> proxy = [[self connection] remoteObjectProxyWithErrorHandler:^(NSError *e) {
-        if (completion) completion(NO, e.localizedDescription);
-    }];
-    [proxy setAllAutoWithReply:^(BOOL ok, NSString *message) {
-        if (!ok) NSLog(@"[fan] 交还系统失败：%@", message);
-        if (completion) completion(ok, message);
-    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *err = nil;
+        NSDictionary *resp = [self sendHelperJSON:@{@"action": @"setAuto"} errorOut:&err];
+        BOOL ok = [resp[@"ok"] boolValue];
+        NSString *msg = resp[@"message"] ?: (err ?: @"");
+        if (!ok) NSLog(@"[fan] 交还系统失败：%@", msg);
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, msg); });
+    });
 }
 
 - (void)applySnapshot:(MGSnapshot *)snapshot {
@@ -243,35 +251,41 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
         if (isnan(hot) || cands[i] > hot) hot = cands[i];
     }
 
-    // 安全护栏：SoC 最高温 ≥ 96 °C 立刻交还系统，并留下事件
+    // 安全护栏：SoC 最高温 ≥ 96 °C 立刻交还系统（组件侧看门狗也会独立兜底）
     if (!isnan(hot) && hot >= 96.0) {
-        BOOL wasDust = _dustActive;
-        (void)wasDust;
         [self handbackToSystemWithReason:[NSString stringWithFormat:@"高温回退 · %.1f °C", hot]];
         return;
     }
 
-    id<MGFanHelperProtocol> proxy = [[self connection] remoteObjectProxyWithErrorHandler:^(NSError *e) {
-        NSLog(@"[fan] 写入通道出错：%@", e.localizedDescription);
-    }];
+    // 助手按单一目标转速统一驱动所有风扇：取第 0 台（或最高温对应的同一目标）
+    double target = [self targetRPMForFan:0 snapshot:snapshot curveTemp:hot];
+    if (isnan(target)) return;
 
     BOOL modeChanged = (!_lastSentValid || _lastSentMode != _mode);
-    int n = MIN(snapshot.fans.count, 4);
-    for (int i = 0; i < n; i++) {
-        double target = [self targetRPMForFan:i snapshot:snapshot curveTemp:hot];
-        if (isnan(target)) continue;
-        if (!modeChanged && fabs(target - _lastSentRPM[i]) < 8.0) continue;
-        _lastSentRPM[i] = target;
-        [proxy setFan:i rpm:target reply:^(BOOL ok, NSString *message) {
-            if (ok) return;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.lastExecutorError = message ?: @"写入失败";
-                if (self.onStateChanged) self.onStateChanged();
-            });
-        }];
-    }
     _lastSentValid = YES;
     _lastSentMode = _mode;
+
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    // 助手 35 秒心跳超时会自动交还，所以每 1 秒采样顺便发一次（同时也刷新目标转速）
+    if (!modeChanged && fabs(target - _targetRPM) < 8.0 && (now - _lastHeartbeatAt) < 10.0) return;
+    _targetRPM = target;
+    _lastHeartbeatAt = now;
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *err = nil;
+        NSDictionary *resp = [weakSelf sendHelperJSON:@{@"action": @"setTargetRPM",
+                                                        @"targetRPM": @(target)} errorOut:&err];
+        BOOL ok = [resp[@"ok"] boolValue];
+        if (!ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MGFanControl *s = weakSelf;
+                if (!s) return;
+                s.lastExecutorError = resp[@"message"] ?: (err ?: @"写入失败");
+                if (s.onStateChanged) s.onStateChanged();
+            });
+        }
+    });
 }
 
 - (BOOL)experimentalEnabled {

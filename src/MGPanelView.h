@@ -89,6 +89,8 @@ NSString *MGPageTitle(MGPage page);
 @property (nonatomic, copy) NSString *fanControlNote;
 @property (nonatomic, copy, nullable) void (^onFanModeChanged)(NSInteger mode);
 @property (nonatomic, copy, nullable) void (^onFanManualPercentChanged)(double percent);
+/// 温控曲线被改（选了预设 / 拖动节点松手）；宿主据此立刻重算一次
+@property (nonatomic, copy, nullable) void (^onFanCurveChanged)(void);
 @property (nonatomic, copy, nullable) void (^onFanInstallHelper)(void);
 @property (nonatomic, copy, nullable) void (^onFanHandback)(void);
 

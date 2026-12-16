@@ -433,6 +433,14 @@ static const CGFloat kMGStatusIconSize = 16;
         if (self2->_lastSnapshot) [c applySnapshot:self2->_lastSnapshot];
     };
 
+    _panelView.onFanCurveChanged = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        MGFanControl *c = [MGFanControl shared];
+        if (self2->_lastSnapshot) [c applySnapshot:self2->_lastSnapshot];
+        [self2 syncFanPanel];
+    };
+
     _panelView.onFanHandback = ^{
         __strong typeof(weakSelf) self2 = weakSelf;
         if (!self2) return;

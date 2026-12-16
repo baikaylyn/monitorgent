@@ -55,6 +55,10 @@ NS_ASSUME_NONNULL_BEGIN
     NSRect _alertRect;              // 顶部告警条（点一下跳历史页）
     NSRect _fanModeRects[3];        // 风扇页调速档位（系统自动 / 手动定速 / 温控曲线）
     NSRect _fanSliderRect;          // 风扇页手动定速滑块
+    NSRect _fanQuickRects[4];       // 手动定速快捷档：25/50/75/100%
+    NSRect _fanPresetRects[4];      // 温控曲线 4 套预设：静音/均衡/游戏散热/激进
+    NSRect _fanCurvePlotRect;       // 温控曲线绘图区（节点拖拽命中）
+    NSInteger _fanDragPointIndex;   // 正在拖的曲线节点（-1 = 没在拖）
     NSRect _fanInstallRect;         // 风扇页「安装调速组件」按钮
     NSRect _fanHandbackRect;        // 风扇页「恢复系统控制」按钮
     BOOL _fanSliderDragging;        // 正在拖滑块

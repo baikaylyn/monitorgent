@@ -16,6 +16,9 @@
 #import "MGPanelViewInternal.h"
 #import "MGFanControl.h"
 
+static const double kFanCurveMinT = 35.0;
+static const double kFanCurveMaxT = 100.0;
+
 @implementation MGPanelView (Fan)
 
 /// 0–100 的「散热压力」：拿当前温度对 45–95 °C 做映射，只为给热源条一个统一刻度
@@ -350,12 +353,19 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
         NSString *note = self.fanControlNote ?: @"";
         NSString *event = [MGFanControl shared].lastEventText;
         const CGFloat eventH = event.length ? 14 : 0;
+        MGFanControl *fc = [MGFanControl shared];
 
         _fanModeRects[0] = _fanModeRects[1] = _fanModeRects[2] = NSZeroRect;
+        for (int i = 0; i < 4; i++) {
+            _fanQuickRects[i] = NSZeroRect;
+            _fanPresetRects[i] = NSZeroRect;
+        }
+        _fanCurvePlotRect = NSZeroRect;
         _fanSliderRect = NSZeroRect;
         _fanInstallRect = NSZeroRect;
         _fanHandbackRect = NSZeroRect;
         _fanSliderDragging = _fanSliderDragging && avail && mode == 1;
+        if (_fanDragPointIndex >= 0 && !(avail && mode == 2)) _fanDragPointIndex = -1;
 
         if (!avail) {
             // 还没装特权组件：只剩一按钮，不画假控件
@@ -414,11 +424,11 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
             }
             y = cardTop + cardH + kMGGap;
         } else {
-            // 已解锁：三档模式 + 手动滑块 / 温控曲线 + 一键交还
+            // 已解锁：三档模式 + 手动滑块/快捷档 或 温控曲线（4 预设 + 可拖节点）+ 一键交还
             const CGFloat segH = 24;
             BOOL isManual = (mode == 1);
             BOOL isCurve = (mode == 2);
-            const CGFloat bodyH = (isManual || isCurve) ? 46 : 30;
+            const CGFloat bodyH = isManual ? 74 : (isCurve ? 184 : 30);
             BOOL showHandback = (mode != 0);
             const CGFloat btnH = 24;
             const CGFloat noteH = note.length ? 14 : 0;
@@ -436,8 +446,26 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
                                               cy + titleH + 6, segW, segH);
             }
             CGFloat bodyTop = cy + titleH + 6 + segH + 8;
+            CGFloat qGap = 6;
+            CGFloat qW = (innerW - qGap * 3) / 4.0;
+            CGFloat pW = (innerW - 76 - qGap * 3) / 4.0;
             if (isManual) {
                 _fanSliderRect = NSMakeRect(x0 + kMGCardPad, bodyTop + 26, innerW, 16);
+                for (int i = 0; i < 4; i++) {
+                    _fanQuickRects[i] = NSMakeRect(x0 + kMGCardPad + (qW + qGap) * i,
+                                                   bodyTop + 46, qW, 24);
+                }
+            }
+            if (isCurve) {
+                for (int i = 0; i < 4; i++) {
+                    _fanPresetRects[i] = NSMakeRect(x0 + kMGCardPad + (pW + qGap) * i,
+                                                    bodyTop, pW, 22);
+                }
+                NSRect plotBox = NSMakeRect(x0 + kMGCardPad, bodyTop + 30, innerW, 134);
+                CGFloat padL = 28, padR = 10, padT = 10, padB = 18;
+                _fanCurvePlotRect = NSMakeRect(plotBox.origin.x + padL, plotBox.origin.y + padT,
+                                               plotBox.size.width - padL - padR,
+                                               plotBox.size.height - padT - padB);
             }
             if (showHandback) {
                 _fanHandbackRect = NSMakeRect(x0 + kMGCardPad,
@@ -479,7 +507,7 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
                                NSTextAlignmentCenter, NO);
                 }
 
-                // 当前热源温度与百分比（手动/曲线都会用到）
+                // 当前热源最高温 + 控制温（SoC 均温 EMA 平滑后驱动曲线）
                 double hot = NAN;
                 {
                     double cands[3] = { s.temps.cpuP, s.temps.cpuE, s.temps.gpu };
@@ -488,9 +516,11 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
                         if (isnan(hot) || cands[i] > hot) hot = cands[i];
                     }
                 }
+                double ctrlTemp = fc.controlTemp;
+                if (isnan(ctrlTemp)) ctrlTemp = hot;
                 double pct = 0;
                 if (isManual) pct = [MGFanControl clampPercent:self.fanManualPercent];
-                else if (isCurve) pct = [MGFanControl percentForTemperature:hot curve:[MGFanControl defaultCurve]];
+                else if (isCurve && !isnan(ctrlTemp)) pct = [fc curvePercentForTemperature:ctrlTemp];
 
                 if (mode == 0) {
                     MGDrawText(@"由 macOS 自动调节转速，本 App 不写任何 SMC 键。",
@@ -534,59 +564,163 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
                     tp.lineWidth = 2;
                     [MGAccentSystem() setStroke];
                     [tp stroke];
-                } else {
-                    // 温控曲线：默认 5 点曲线，标出当前温度落在哪
-                    NSRect cr = NSMakeRect(x0 + kMGCardPad, bodyTop, innerW, 30);
-                    NSBezierPath *base = [NSBezierPath bezierPath];
-                    [base moveToPoint:NSMakePoint(cr.origin.x, cr.origin.y + cr.size.height)];
-                    [base lineToPoint:NSMakePoint(cr.origin.x + cr.size.width, cr.origin.y + cr.size.height)];
-                    base.lineWidth = 1;
-                    [[[NSColor labelColor] colorWithAlphaComponent:0.12] setStroke];
-                    [base stroke];
 
-                    NSArray<NSValue *> *curve = [MGFanControl defaultCurve];
-                    NSBezierPath *line = [NSBezierPath bezierPath];
-                    BOOL started = NO;
-                    for (NSValue *v in curve) {
-                        MGFanCurvePoint cp; [v getValue:&cp size:sizeof(cp)];
-                        CGFloat fx = MAX(0.0, MIN(1.0, (cp.temp - 45.0) / 50.0));
-                        CGFloat fy = MAX(0.0, MIN(1.0, cp.percent / 100.0));
-                        NSPoint pt = NSMakePoint(cr.origin.x + fx * cr.size.width,
-                                                 cr.origin.y + cr.size.height - fy * cr.size.height);
-                        if (!started) { [line moveToPoint:pt]; started = YES; } else [line lineToPoint:pt];
-                        [[MGTempColor(cp.temp) colorWithAlphaComponent:0.9] setFill];
-                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 2, pt.y - 2, 4, 4)] fill];
+                    // 4 个快捷档位（朋友版 UI：25 / 50 / 75 / 100%）
+                    const double quicks[4] = {25, 50, 75, 100};
+                    for (int i = 0; i < 4; i++) {
+                        NSRect r = _fanQuickRects[i];
+                        BOOL active = fabs(pct - quicks[i]) < 1.0;
+                        NSBezierPath *qp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
+                        if (active) {
+                            [[MGAccentSystem() colorWithAlphaComponent:0.22] setFill];
+                            [qp fill];
+                            [[MGAccentSystem() colorWithAlphaComponent:0.55] setStroke];
+                            qp.lineWidth = 1;
+                            [qp stroke];
+                        } else {
+                            [[[NSColor labelColor] colorWithAlphaComponent:0.05] setFill];
+                            [qp fill];
+                        }
+                        MGDrawText([NSString stringWithFormat:@"%.0f%%", quicks[i]],
+                                   NSMakeRect(r.origin.x, r.origin.y + 4, r.size.width, 15), 10,
+                                   active ? primary : secondary,
+                                   active ? NSFontWeightSemibold : NSFontWeightMedium,
+                                   NSTextAlignmentCenter, YES);
                     }
-                    line.lineWidth = 1.8;
+                } else {
+                    // ===== 温控曲线（朋友版 UI）：4 套预设 + 可拖动 5 点曲线 =====
+                    NSInteger activePreset = [fc matchedPresetIndex];
+                    for (int i = 0; i < 4; i++) {
+                        NSRect r = _fanPresetRects[i];
+                        BOOL active = (activePreset == i);
+                        NSBezierPath *pp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
+                        if (active) {
+                            [[MGAccentSystem() colorWithAlphaComponent:0.22] setFill];
+                            [pp fill];
+                            [[MGAccentSystem() colorWithAlphaComponent:0.75] setStroke];
+                            pp.lineWidth = 1;
+                            [pp stroke];
+                        } else {
+                            [[[NSColor labelColor] colorWithAlphaComponent:0.05] setFill];
+                            [pp fill];
+                        }
+                        MGDrawText([MGFanControl titleForPreset:(MGFanPreset)i],
+                                   NSMakeRect(r.origin.x, r.origin.y + 3, r.size.width, 15), 10,
+                                   active ? primary : secondary,
+                                   active ? NSFontWeightSemibold : NSFontWeightMedium,
+                                   NSTextAlignmentCenter, NO);
+                    }
+                    if (!isnan(ctrlTemp)) {
+                        MGDrawText([NSString stringWithFormat:@"目标 %.0f%%", pct],
+                                   NSMakeRect(x0 + kMGCardPad + innerW - 72, bodyTop + 3, 72, 15), 10,
+                                   MGAccentSystem(), NSFontWeightSemibold, NSTextAlignmentRight, YES);
+                    }
+
+                    NSRect plotBox = NSMakeRect(x0 + kMGCardPad, bodyTop + 30, innerW, 134);
+                    NSBezierPath *boxP = [NSBezierPath bezierPathWithRoundedRect:plotBox xRadius:8 yRadius:8];
+                    [[[NSColor labelColor] colorWithAlphaComponent:0.05] setFill];
+                    [boxP fill];
+
+                    CGFloat px = _fanCurvePlotRect.origin.x;
+                    CGFloat py = _fanCurvePlotRect.origin.y;
+                    CGFloat pw = _fanCurvePlotRect.size.width;
+                    CGFloat ph = _fanCurvePlotRect.size.height;
+
+                    // 网格与刻度
+                    NSColor *gridC = [[NSColor labelColor] colorWithAlphaComponent:0.10];
+                    for (int g = 0; g <= 4; g++) {
+                        double gpct = g * 25.0;
+                        CGFloat gy = py + ph * (1.0 - gpct / 100.0);
+                        [gridC setFill];
+                        NSRectFill(NSMakeRect(px, gy, pw, 0.7));
+                        MGDrawText([NSString stringWithFormat:@"%.0f", gpct],
+                                   NSMakeRect(plotBox.origin.x + 2, gy - 6, 22, 11), 8.5, tertiary,
+                                   NSFontWeightRegular, NSTextAlignmentRight, YES);
+                    }
+                    double ticksT[5] = {40, 55, 70, 85, 100};
+                    for (int g = 0; g < 5; g++) {
+                        CGFloat gx = px + pw * ((ticksT[g] - kFanCurveMinT) / (kFanCurveMaxT - kFanCurveMinT));
+                        [gridC setFill];
+                        NSRectFill(NSMakeRect(gx, py, 0.7, ph));
+                        MGDrawText([NSString stringWithFormat:@"%.0f°", ticksT[g]],
+                                   NSMakeRect(gx - 14, py + ph + 3, 28, 11), 8.5, tertiary,
+                                   NSFontWeightRegular, NSTextAlignmentCenter, YES);
+                    }
+
+                    // 曲线折线 + 填充
+                    NSBezierPath *line = [NSBezierPath bezierPath];
+                    MGFanCurvePoint p0 = [fc curvePointAtIndex:0];
+                    [line moveToPoint:NSMakePoint(px, py + ph * (1.0 - p0.percent / 100.0))];
+                    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+                        MGFanCurvePoint pt = [fc curvePointAtIndex:i];
+                        CGFloat cxp = px + pw * ((pt.temp - kFanCurveMinT) / (kFanCurveMaxT - kFanCurveMinT));
+                        CGFloat cyp = py + ph * (1.0 - pt.percent / 100.0);
+                        [line lineToPoint:NSMakePoint(cxp, cyp)];
+                    }
+                    MGFanCurvePoint pLast = [fc curvePointAtIndex:kMGFanCurvePoints - 1];
+                    [line lineToPoint:NSMakePoint(px + pw, py + ph * (1.0 - pLast.percent / 100.0))];
+
+                    NSBezierPath *fill = [line copy];
+                    [fill lineToPoint:NSMakePoint(px + pw, py + ph)];
+                    [fill lineToPoint:NSMakePoint(px, py + ph)];
+                    [fill closePath];
+                    [[MGAccentSystem() colorWithAlphaComponent:0.18] setFill];
+                    [fill fill];
+
                     [MGAccentSystem() setStroke];
+                    line.lineWidth = 2.0;
+                    line.lineJoinStyle = NSLineJoinStyleRound;
                     [line stroke];
 
-                    if (!isnan(hot)) {
-                        CGFloat fx = MAX(0.0, MIN(1.0, (hot - 45.0) / 50.0));
-                        CGFloat fy = MAX(0.0, MIN(1.0, pct / 100.0));
-                        NSPoint pt = NSMakePoint(cr.origin.x + fx * cr.size.width,
-                                                 cr.origin.y + cr.size.height - fy * cr.size.height);
-                        NSBezierPath *mark = [NSBezierPath bezierPath];
-                        [mark moveToPoint:NSMakePoint(pt.x, cr.origin.y)];
-                        [mark lineToPoint:NSMakePoint(pt.x, cr.origin.y + cr.size.height)];
-                        mark.lineWidth = 1;
-                        CGFloat dash[2] = {2, 2};
-                        [mark setLineDash:dash count:2 phase:0];
-                        [[MGAccentWarm() colorWithAlphaComponent:0.7] setStroke];
-                        [mark stroke];
-                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 3, pt.y - 3, 6, 6)] fill];
-                        [[MGAccentWarm() colorWithAlphaComponent:1.0] setFill];
-                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 3, pt.y - 3, 6, 6)] fill];
+                    // 实时控制温度竖线与圆点
+                    if (!isnan(ctrlTemp)) {
+                        double ct = fmax(kFanCurveMinT, fmin(kFanCurveMaxT, ctrlTemp));
+                        double cp = [fc curvePercentForTemperature:ctrlTemp];
+                        CGFloat lx = px + pw * ((ct - kFanCurveMinT) / (kFanCurveMaxT - kFanCurveMinT));
+                        CGFloat ly = py + ph * (1.0 - cp / 100.0);
+                        NSBezierPath *vl = [NSBezierPath bezierPath];
+                        [vl moveToPoint:NSMakePoint(lx, py)];
+                        [vl lineToPoint:NSMakePoint(lx, py + ph)];
+                        CGFloat dash[2] = {3, 3};
+                        [vl setLineDash:dash count:2 phase:0];
+                        [[MGAccentWarm() colorWithAlphaComponent:0.75] setStroke];
+                        vl.lineWidth = 1.0;
+                        [vl stroke];
+                        MGDrawDot(NSMakePoint(lx, ly), 3.8, MGAccentWarm());
                     }
 
-                    double rpm0 = fans.count > 0 ? [MGFanControl rpmForPercent:pct
-                                                                         minRPM:fans.fan[0].minRPM
-                                                                         maxRPM:fans.fan[0].maxRPM] : NAN;
-                    NSString *cap = [NSString stringWithFormat:@"50 °C 起转 · 95 °C 全速 · 当前 %.1f °C → %.0f%%%@",
-                                     isnan(hot) ? 0.0 : hot, pct,
-                                     isnan(rpm0) ? @"" : [NSString stringWithFormat:@" → %.0f RPM", rpm0]];
-                    MGDrawText(cap, NSMakeRect(x0 + kMGCardPad, bodyTop + 34, innerW, 12), 9,
-                               tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                    // 5 个可拖拽控制节点
+                    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+                        MGFanCurvePoint pt = [fc curvePointAtIndex:i];
+                        CGFloat cxp = px + pw * ((pt.temp - kFanCurveMinT) / (kFanCurveMaxT - kFanCurveMinT));
+                        CGFloat cyp = py + ph * (1.0 - pt.percent / 100.0);
+                        BOOL active = (_fanDragPointIndex == i);
+                        CGFloat rad = active ? 6.0 : 4.5;
+                        NSBezierPath *np = [NSBezierPath bezierPathWithOvalInRect:
+                                            NSMakeRect(cxp - rad, cyp - rad, rad * 2, rad * 2)];
+                        [[NSColor windowBackgroundColor] setFill];
+                        [np fill];
+                        [MGAccentSystem() setStroke];
+                        np.lineWidth = active ? 2.5 : 1.8;
+                        [np stroke];
+
+                        if (active) {
+                            NSString *tip = [NSString stringWithFormat:@"%.0f°C → %.0f%%", pt.temp, pt.percent];
+                            CGFloat tw = MGTextWidth(tip, 9.5, NSFontWeightSemibold, YES) + 10;
+                            CGFloat tx = fmax(px, fmin(px + pw - tw, cxp - tw / 2));
+                            CGFloat ty = fmax(py + 2, cyp - 22);
+                            NSRect tipR = NSMakeRect(tx, ty, tw, 16);
+                            NSBezierPath *tipP = [NSBezierPath bezierPathWithRoundedRect:tipR xRadius:4 yRadius:4];
+                            [[NSColor controlBackgroundColor] setFill];
+                            [tipP fill];
+                            MGDrawText(tip, NSMakeRect(tx, ty + 2, tw, 13), 9.5, primary,
+                                       NSFontWeightSemibold, NSTextAlignmentCenter, YES);
+                        }
+                    }
+
+                    MGDrawText(@"拖动圆点自定义曲线 · 平滑均温缓升缓降（≥ 95°C 系统接管）",
+                               NSMakeRect(x0 + kMGCardPad, bodyTop + 168, innerW, 13), 9, tertiary,
+                               NSFontWeightRegular, NSTextAlignmentLeft, NO);
                 }
 
                 // 一键交还

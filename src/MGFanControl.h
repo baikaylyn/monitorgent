@@ -31,6 +31,17 @@ typedef struct {
     double percent;
 } MGFanCurvePoint;
 
+/// 4 套温控曲线预设（移植自朋友的 feat/fan-control）
+typedef NS_ENUM(NSInteger, MGFanPreset) {
+    MGFanPresetSilent = 0,
+    MGFanPresetBalanced,
+    MGFanPresetCooling,
+    MGFanPresetTurbo,
+    MGFanPresetCount
+};
+
+#define kMGFanCurvePoints 5
+
 @interface MGFanControl : NSObject
 
 + (instancetype)shared;
@@ -43,6 +54,28 @@ typedef struct {
 /// 当前模式与手动百分比（写 NSUserDefaults，重开保留）
 @property (nonatomic) MGFanMode mode;
 @property (nonatomic) double manualPercent;
+
+/// 经热惯性 EMA 平滑后的 SoC 均温 / 经降温滞回滤波后驱动曲线的温度（°C；不可用为 NAN）
+@property (nonatomic, readonly) double socTemp;
+@property (nonatomic, readonly) double controlTemp;
+
+#pragma mark - 温控曲线（5 点可编辑 + 4 套预设）
+
+/// 当前曲线（5 点，按温度递增）
+- (NSArray<NSValue *> *)curvePoints;
+- (MGFanCurvePoint)curvePointAtIndex:(NSInteger)index;
+/// 拖动节点：温度被相邻点夹住、百分比取整到 5%；commit=YES 时存盘并立即生效
+- (void)setCurvePoint:(MGFanCurvePoint)pt atIndex:(NSInteger)index commit:(BOOL)commit;
+/// 按当前温度算曲线百分比（用当前可编辑曲线，不是写死的默认曲线）
+- (double)curvePercentForTemperature:(double)temp;
+- (void)applyPreset:(MGFanPreset)preset;
+/// 当前曲线等于哪个预设；手动改过则为 -1
+- (NSInteger)matchedPresetIndex;
++ (NSString *)titleForPreset:(MGFanPreset)preset;
++ (NSArray<NSValue *> *)curveForPreset:(MGFanPreset)preset;
+
+/// 手动定速：设置百分比并立即生效（快捷档 / 松开滑块）
+- (void)applyManualPercent:(double)percent;
 
 /// 用户切到手动 / 曲线时记一条「已接管」事件
 - (void)noteModeEvent:(MGFanMode)mode;

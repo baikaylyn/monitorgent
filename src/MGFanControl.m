@@ -15,6 +15,7 @@
 static NSString *const kMGFanModeKey        = @"MGFanMode";
 static NSString *const kMGFanManualPctKey   = @"MGFanManualPercent";
 static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
+static NSString *const kMGFanCurveKey       = @"MGFanCurvePoints";
 
 @interface MGFanControl () {
     BOOL _executorAvailable;
@@ -23,6 +24,22 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
     BOOL _installing;
     NSTimeInterval _lastHeartbeatAt;
     double _targetRPM;
+
+    // 温控曲线（5 点，移植自朋友的 feat/fan-control）
+    MGFanCurvePoint _curve[kMGFanCurvePoints];
+
+    // 热惯性 EMA + 降温滞回（朋友方案）
+    BOOL _hasSmoothedTemp;
+    double _smoothedTemp;
+    double _controlTemp;
+    NSTimeInterval _lastTempSampleAt;
+    NSTimeInterval _coolDownSince;
+    NSInteger _highPeakStreak;
+
+    // 转速缓升缓降
+    NSTimeInterval _lastRampAt;
+    BOOL _hasWrittenRPM;
+    double _lastWrittenRPM;
 }
 @property (nonatomic, copy, nullable) NSString *lastEventText;
 @property (nonatomic, readwrite, nullable, copy) NSString *lastExecutorError;
@@ -46,8 +63,163 @@ static NSString *const kMGFanExperimentKey  = @"MGFanExperimental";
         _mode = (MGFanMode)[d integerForKey:kMGFanModeKey];
         _manualPercent = [d objectForKey:kMGFanManualPctKey] ? [d doubleForKey:kMGFanManualPctKey] : 50.0;
         if (_manualPercent < 0 || _manualPercent > 100) _manualPercent = 50.0;
+        _smoothedTemp = NAN;
+        _controlTemp = NAN;
+        [self loadCurveFromDefaults];
     }
     return self;
+}
+
+static const MGFanCurvePoint kMGFanPresetTable[MGFanPresetCount][kMGFanCurvePoints] = {
+    // 静音
+    { {45, 0},  {62, 20}, {76, 50}, {88, 85},  {95, 100} },
+    // 均衡
+    { {42, 0},  {56, 25}, {70, 55}, {82, 85},  {92, 100} },
+    // 游戏散热
+    { {40, 15}, {52, 40}, {65, 70}, {78, 95},  {86, 100} },
+    // 激进
+    { {38, 30}, {50, 60}, {62, 85}, {74, 100}, {84, 100} },
+};
+
+- (void)loadCurveFromDefaults {
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:kMGFanCurveKey];
+    if ([arr isKindOfClass:[NSArray class]] && arr.count == kMGFanCurvePoints) {
+        BOOL valid = YES;
+        MGFanCurvePoint tmp[kMGFanCurvePoints];
+        for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+            NSDictionary *dict = arr[i];
+            if (![dict isKindOfClass:[NSDictionary class]]) { valid = NO; break; }
+            tmp[i].temp = [dict[@"t"] doubleValue];
+            tmp[i].percent = [dict[@"p"] doubleValue];
+            if (isnan(tmp[i].temp) || isnan(tmp[i].percent) ||
+                tmp[i].temp < 25 || tmp[i].temp > 110 ||
+                tmp[i].percent < 0 || tmp[i].percent > 100 ||
+                (i > 0 && tmp[i].temp <= tmp[i - 1].temp)) { valid = NO; break; }
+        }
+        if (valid) {
+            for (NSInteger i = 0; i < kMGFanCurvePoints; i++) _curve[i] = tmp[i];
+            return;
+        }
+    }
+    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+        _curve[i] = kMGFanPresetTable[MGFanPresetBalanced][i];
+    }
+}
+
+- (void)saveCurveToDefaults {
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:kMGFanCurvePoints];
+    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+        [arr addObject:@{@"t": @(_curve[i].temp), @"p": @(_curve[i].percent)}];
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:arr forKey:kMGFanCurveKey];
+}
+
++ (NSArray<NSValue *> *)curveForPreset:(MGFanPreset)preset {
+    MGFanPreset p = (preset >= 0 && preset < MGFanPresetCount) ? preset : MGFanPresetBalanced;
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:kMGFanCurvePoints];
+    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+        MGFanCurvePoint pt = kMGFanPresetTable[p][i];
+        [arr addObject:[NSValue valueWithBytes:&pt objCType:@encode(MGFanCurvePoint)]];
+    }
+    return arr;
+}
+
++ (NSString *)titleForPreset:(MGFanPreset)preset {
+    switch (preset) {
+        case MGFanPresetSilent:   return @"静音";
+        case MGFanPresetBalanced: return @"均衡";
+        case MGFanPresetCooling:  return @"游戏散热";
+        case MGFanPresetTurbo:    return @"激进";
+        default: return @"均衡";
+    }
+}
+
+- (NSArray<NSValue *> *)curvePoints {
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:kMGFanCurvePoints];
+    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+        MGFanCurvePoint pt = _curve[i];
+        [arr addObject:[NSValue valueWithBytes:&pt objCType:@encode(MGFanCurvePoint)]];
+    }
+    return arr;
+}
+
+- (MGFanCurvePoint)curvePointAtIndex:(NSInteger)index {
+    if (index < 0 || index >= kMGFanCurvePoints) return (MGFanCurvePoint){50, 50};
+    return _curve[index];
+}
+
+- (void)setCurvePoint:(MGFanCurvePoint)pt atIndex:(NSInteger)index commit:(BOOL)commit {
+    if (index < 0 || index >= kMGFanCurvePoints) return;
+    double loT = (index > 0) ? (_curve[index - 1].temp + 2.0) : 35.0;
+    double hiT = (index < kMGFanCurvePoints - 1) ? (_curve[index + 1].temp - 2.0) : 100.0;
+    _curve[index].temp = fmax(loT, fmin(hiT, round(pt.temp)));
+    _curve[index].percent = fmax(0.0, fmin(100.0, round(pt.percent / 5.0) * 5.0));
+    if (commit) {
+        [self saveCurveToDefaults];
+        if (_hasSmoothedTemp) {
+            _controlTemp = _smoothedTemp;
+            _coolDownSince = 0;
+        }
+        _lastSentValid = NO;
+        if (self.onStateChanged) self.onStateChanged();
+    }
+}
+
+- (double)curvePercentForTemperature:(double)temp {
+    if (isnan(temp)) return 0;
+    if (temp <= _curve[0].temp) return [MGFanControl clampPercent:_curve[0].percent];
+    if (temp >= _curve[kMGFanCurvePoints - 1].temp) return [MGFanControl clampPercent:_curve[kMGFanCurvePoints - 1].percent];
+    for (NSInteger i = 0; i < kMGFanCurvePoints - 1; i++) {
+        MGFanCurvePoint a = _curve[i], b = _curve[i + 1];
+        if (temp >= a.temp && temp <= b.temp) {
+            double span = b.temp - a.temp;
+            if (span <= 0.001) return [MGFanControl clampPercent:b.percent];
+            double r = (temp - a.temp) / span;
+            return [MGFanControl clampPercent:a.percent + (b.percent - a.percent) * r];
+        }
+    }
+    return [MGFanControl clampPercent:_curve[kMGFanCurvePoints - 1].percent];
+}
+
+- (void)applyPreset:(MGFanPreset)preset {
+    MGFanPreset p = (preset >= 0 && preset < MGFanPresetCount) ? preset : MGFanPresetBalanced;
+    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) _curve[i] = kMGFanPresetTable[p][i];
+    [self saveCurveToDefaults];
+    if (_hasSmoothedTemp) {
+        _controlTemp = _smoothedTemp;
+        _coolDownSince = 0;
+    }
+    _lastSentValid = NO;
+    if (self.onStateChanged) self.onStateChanged();
+}
+
+- (NSInteger)matchedPresetIndex {
+    for (NSInteger p = 0; p < MGFanPresetCount; p++) {
+        BOOL match = YES;
+        for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+            if (fabs(_curve[i].temp - kMGFanPresetTable[p][i].temp) > 0.5 ||
+                fabs(_curve[i].percent - kMGFanPresetTable[p][i].percent) > 0.5) {
+                match = NO;
+                break;
+            }
+        }
+        if (match) return p;
+    }
+    return -1;
+}
+
+- (double)socTemp {
+    return _hasSmoothedTemp ? _smoothedTemp : NAN;
+}
+
+- (double)controlTemp {
+    return _hasSmoothedTemp ? _controlTemp : NAN;
+}
+
+- (void)applyManualPercent:(double)percent {
+    self.manualPercent = percent;
+    _lastSentValid = NO;
+    if (self.onStateChanged) self.onStateChanged();
 }
 
 static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.fanhelper.sock";
@@ -241,35 +413,120 @@ static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.f
 }
 
 - (void)applySnapshot:(MGSnapshot *)snapshot {
-    if (!snapshot || snapshot.fans.count <= 0) return;
-    if (_mode == MGFanModeAuto || !_executorAvailable) return;
+    if (!snapshot) return;
 
+    // 当前热源最高温（单点峰值，用于直通高温保护）
     double hot = NAN;
     double cands[3] = { snapshot.temps.cpuP, snapshot.temps.cpuE, snapshot.temps.gpu };
+    const char *hotName = "SoC";
+    (void)hotName;
     for (int i = 0; i < 3; i++) {
         if (isnan(cands[i])) continue;
         if (isnan(hot) || cands[i] > hot) hot = cands[i];
     }
+    // SoC 组均温（朋友方案：用组均值做热惯性平滑，避免单点毛刺带着曲线抽风）
+    double socAvg = hot;
+    if (snapshot.tempStats.group[0].count > 0 && !isnan(snapshot.tempStats.group[0].avg)) {
+        socAvg = snapshot.tempStats.group[0].avg;
+    }
 
-    // 安全护栏：SoC 最高温 ≥ 96 °C 立刻交还系统（组件侧看门狗也会独立兜底）
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (!isnan(socAvg) && isfinite(socAvg)) {
+        if (!_hasSmoothedTemp) {
+            _smoothedTemp = socAvg;
+            _controlTemp = socAvg;
+            _hasSmoothedTemp = YES;
+            _coolDownSince = 0;
+        } else {
+            double dt = (_lastTempSampleAt > 0) ? fmax(0.2, fmin(10.0, now - _lastTempSampleAt)) : 1.0;
+            double rawDelta = socAvg - _smoothedTemp;
+            double clampedDelta = fmax(-6.0, fmin(8.0, rawDelta));
+            double targetT = _smoothedTemp + clampedDelta;
+            // 非对称一阶低通（EMA）：升温 τ=6s，降温 τ=14s
+            double tau = (targetT >= _smoothedTemp) ? 6.0 : 14.0;
+            double alpha = 1.0 - exp(-dt / tau);
+            _smoothedTemp += alpha * (targetT - _smoothedTemp);
+
+            // 降温滞回：升温紧跟平滑温度；降温需持续低 ≥1.5°C 满 4 秒后才缓慢跟降
+            if (_smoothedTemp >= _controlTemp) {
+                _controlTemp = _smoothedTemp;
+                _coolDownSince = 0;
+            } else if ((_controlTemp - _smoothedTemp) >= 1.5) {
+                if (_coolDownSince <= 0) {
+                    _coolDownSince = now;
+                } else if ((now - _coolDownSince) >= 4.0) {
+                    double stepAlpha = 1.0 - exp(-dt / 8.0);
+                    _controlTemp += stepAlpha * (_smoothedTemp - _controlTemp);
+                }
+            } else {
+                _coolDownSince = 0;
+            }
+        }
+        _lastTempSampleAt = now;
+    }
+
+    if (!isnan(hot) && isfinite(hot) && hot >= 98.0) _highPeakStreak++;
+    else _highPeakStreak = 0;
+
+    if (snapshot.fans.count <= 0) return;
+    if (_mode == MGFanModeAuto || !_executorAvailable) return;
+
+    // 安全护栏 1：单点最高温 ≥ 96 °C 立刻交还系统（组件侧看门狗也会独立兜底）
     if (!isnan(hot) && hot >= 96.0) {
         [self handbackToSystemWithReason:[NSString stringWithFormat:@"高温回退 · %.1f °C", hot]];
         return;
     }
+    // 安全护栏 2：平滑控制温 ≥ 95 °C 或峰值连续 ≥ 98 °C，交还系统满速保护
+    double effTemp = _hasSmoothedTemp ? _controlTemp : hot;
+    if ((!isnan(effTemp) && effTemp >= 95.0) || _highPeakStreak >= 2) {
+        NSString *why = (!isnan(effTemp) && effTemp >= 95.0)
+            ? [NSString stringWithFormat:@"高温回退 · 控制温 %.1f °C", effTemp]
+            : @"高温回退 · 峰值连续 ≥ 98 °C";
+        [self handbackToSystemWithReason:why];
+        return;
+    }
 
-    // 助手按单一目标转速统一驱动所有风扇：取第 0 台（或最高温对应的同一目标）
-    double target = [self targetRPMForFan:0 snapshot:snapshot curveTemp:hot];
-    if (isnan(target)) return;
+    MGFan fan0 = snapshot.fans.fan[0];
+    double targetPercent = 0;
+    if (_mode == MGFanModeManual) {
+        targetPercent = [MGFanControl clampPercent:self.manualPercent];
+    } else if (_mode == MGFanModeCurve) {
+        if (isnan(effTemp)) return;
+        targetPercent = [self curvePercentForTemperature:effTemp];
+    } else {
+        return;
+    }
+
+    double desired = [MGFanControl rpmForPercent:targetPercent
+                                          minRPM:fan0.minRPM maxRPM:fan0.maxRPM];
+    if (isnan(desired)) return;
+
+    // 转速缓升缓降（曲线模式）：常规 +140 RPM/s、≥80°C 加快到 +280 RPM/s，减速 -85 RPM/s
+    double target = desired;
+    if (_mode == MGFanModeCurve) {
+        double baseRPM = (_hasWrittenRPM && fan0.hwMode == 1)
+            ? _lastWrittenRPM
+            : ((!isnan(fan0.actualRPM) && fan0.actualRPM > 0) ? fan0.actualRPM : desired);
+        double rampDt = (_lastRampAt > 0) ? fmax(0.5, fmin(2.5, now - _lastRampAt)) : 1.5;
+        double maxUp = (!isnan(effTemp) && effTemp >= 80.0 ? 280.0 : 140.0) * rampDt;
+        double maxDown = 85.0 * rampDt;
+        double diff = desired - baseRPM;
+        if (diff > maxUp) target = baseRPM + maxUp;
+        else if (diff < -maxDown) target = baseRPM - maxDown;
+        target = fmax(fan0.minRPM, fmin(fan0.maxRPM, round(target)));
+    }
 
     BOOL modeChanged = (!_lastSentValid || _lastSentMode != _mode);
     _lastSentValid = YES;
     _lastSentMode = _mode;
 
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     // 助手 35 秒心跳超时会自动交还，所以每 1 秒采样顺便发一次（同时也刷新目标转速）
     if (!modeChanged && fabs(target - _targetRPM) < 8.0 && (now - _lastHeartbeatAt) < 10.0) return;
     _targetRPM = target;
     _lastHeartbeatAt = now;
+    _lastRampAt = now;
+    _hasWrittenRPM = YES;
+    _lastWrittenRPM = target;
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -301,6 +558,9 @@ static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.f
 - (void)handbackToSystemWithReason:(NSString *)reason {
     BOOL wasManual = (_mode != MGFanModeAuto);
     _mode = MGFanModeAuto;
+    _hasWrittenRPM = NO;
+    _lastRampAt = 0;
+    _coolDownSince = 0;
     [[NSUserDefaults standardUserDefaults] setInteger:MGFanModeAuto forKey:kMGFanModeKey];
     if (_executorAvailable) [self sendAllAutoWithCompletion:nil];
     if (wasManual) {
@@ -427,8 +687,7 @@ static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.f
             percent = [MGFanControl clampPercent:self.manualPercent];
             break;
         case MGFanModeCurve:
-            percent = [MGFanControl percentForTemperature:tempC
-                                                    curve:[MGFanControl defaultCurve]];
+            percent = [self curvePercentForTemperature:tempC];
             break;
         case MGFanModeAuto:
         default:
@@ -557,6 +816,42 @@ static NSString *const kMGFanHelperSocket = @"/var/run/com.wilkins.monitorgent.f
     for (double t = -10; t <= 150; t += 5.0) {
         double p = [self percentForTemperature:t curve:curve];
         if (p < 0 || p > 100) { printf("  ✗ 曲线输出越界 %.1f\n", p); ok = NO; break; }
+    }
+
+    // 预设 / 可编辑曲线（朋友版 UI 的底层）：切换预设、匹配预设、拖动夹取、恢复原曲线
+    {
+        MGFanControl *fc = [self shared];
+        NSArray *orig = [[[NSUserDefaults standardUserDefaults] arrayForKey:kMGFanCurveKey] copy];
+        [fc applyPreset:MGFanPresetTurbo];
+        if ([fc matchedPresetIndex] != MGFanPresetTurbo) { printf("  ✗ 预设匹配失败（激进）\n"); ok = NO; }
+        if (fabs([fc curvePercentForTemperature:38] - 30) > 0.01) { printf("  ✗ 激进预设 38°C 应 30%%\n"); ok = NO; }
+        if (fabs([fc curvePercentForTemperature:84] - 100) > 0.01) { printf("  ✗ 激进预设 84°C 应 100%%\n"); ok = NO; }
+        [fc applyPreset:MGFanPresetSilent];
+        if ([fc matchedPresetIndex] != MGFanPresetSilent) { printf("  ✗ 预设匹配失败（静音）\n"); ok = NO; }
+        // 拖动节点：温度必须被相邻点夹住，百分比取整 5%
+        [fc setCurvePoint:(MGFanCurvePoint){150, 103} atIndex:0 commit:NO];   // 0 号点上限 = 62-2 = 60
+        MGFanCurvePoint p0 = [fc curvePointAtIndex:0];
+        if (fabs(p0.temp - 60) > 0.01 || fabs(p0.percent - 100) > 0.01) {
+            printf("  ✗ 曲线节点夹取失败（%.1f°C/%.1f%%）\n", p0.temp, p0.percent); ok = NO;
+        }
+        if ([fc matchedPresetIndex] != -1) { printf("  ✗ 手动改曲线后不应再匹配预设\n"); ok = NO; }
+        // 节点顺序必须保持严格递增
+        BOOL ordered = YES;
+        for (NSInteger i = 1; i < kMGFanCurvePoints; i++) {
+            if ([fc curvePointAtIndex:i].temp <= [fc curvePointAtIndex:i - 1].temp) ordered = NO;
+        }
+        if (!ordered) { printf("  ✗ 曲线节点顺序被破坏\n"); ok = NO; }
+        // 还原原曲线，别污染用户配置
+        if (orig) {
+            [[NSUserDefaults standardUserDefaults] setObject:orig forKey:kMGFanCurveKey];
+        } else {
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMGFanCurveKey];
+        }
+        [fc loadCurveFromDefaults];
+        [fc applyPreset:MGFanPresetBalanced];
+        if (orig) [[NSUserDefaults standardUserDefaults] setObject:orig forKey:kMGFanCurveKey];
+        else [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMGFanCurveKey];
+        [fc loadCurveFromDefaults];
     }
 
     // 状态机：交还 / 除尘（会改 NSUserDefaults，测完还原，别弄坏用户设置）

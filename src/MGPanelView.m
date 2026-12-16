@@ -8,6 +8,7 @@
 //
 
 #import "MGPanelViewInternal.h"
+#import "MGFanControl.h"
 #include <math.h>
 
 NSArray<NSNumber *> *MGAllPages(void) {
@@ -64,6 +65,7 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
         _updateNote = @"点一下检查是否有新版本";
         _fanMode = 0;
         _fanManualPercent = 50.0;
+        _fanDragPointIndex = -1;
         _fanExecutorAvailable = NO;
         _fanInstalling = NO;
         _fanControlNote = @"";
@@ -843,14 +845,65 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                 if (self.onFanHandback) self.onFanHandback();
                 return;
             }
-            if (self.fanMode == 1 && !NSIsEmptyRect(_fanSliderRect) &&
-                NSPointInRect(p, NSInsetRect(_fanSliderRect, 0, -6))) {
-                _fanSliderDragging = YES;
-                [self fanSliderSetFromPoint:p];
-                return;
+            if (self.fanMode == 1) {
+                if (!NSIsEmptyRect(_fanSliderRect) &&
+                    NSPointInRect(p, NSInsetRect(_fanSliderRect, 0, -6))) {
+                    _fanSliderDragging = YES;
+                    [self fanSliderSetFromPoint:p];
+                    return;
+                }
+                // 快捷档：25 / 50 / 75 / 100%
+                const double quicks[4] = {25, 50, 75, 100};
+                for (int i = 0; i < 4; i++) {
+                    if (!NSIsEmptyRect(_fanQuickRects[i]) && NSPointInRect(p, _fanQuickRects[i])) {
+                        [self fanApplyQuickPercent:quicks[i]];
+                        return;
+                    }
+                }
+            }
+            if (self.fanMode == 2) {
+                // 4 套曲线预设
+                for (int i = 0; i < 4; i++) {
+                    if (!NSIsEmptyRect(_fanPresetRects[i]) && NSPointInRect(p, _fanPresetRects[i])) {
+                        [[MGFanControl shared] applyPreset:(MGFanPreset)i];
+                        [self setNeedsDisplay:YES];
+                        if (self.onFanCurveChanged) self.onFanCurveChanged();
+                        return;
+                    }
+                }
+                // 拖拽曲线节点：找最近的一个
+                if (!NSIsEmptyRect(_fanCurvePlotRect) &&
+                    NSPointInRect(p, NSInsetRect(_fanCurvePlotRect, -12, -12))) {
+                    MGFanControl *fc = [MGFanControl shared];
+                    CGFloat px = _fanCurvePlotRect.origin.x, py = _fanCurvePlotRect.origin.y;
+                    CGFloat pw = _fanCurvePlotRect.size.width, ph = _fanCurvePlotRect.size.height;
+                    NSInteger nearest = -1;
+                    CGFloat bestDist = 18.0;
+                    for (NSInteger i = 0; i < kMGFanCurvePoints; i++) {
+                        MGFanCurvePoint pt = [fc curvePointAtIndex:i];
+                        CGFloat cxp = px + pw * ((pt.temp - 35.0) / 65.0);
+                        CGFloat cyp = py + ph * (1.0 - pt.percent / 100.0);
+                        CGFloat d = hypot(p.x - cxp, p.y - cyp);
+                        if (d < bestDist) { bestDist = d; nearest = i; }
+                    }
+                    if (nearest >= 0) {
+                        _fanDragPointIndex = nearest;
+                        [self setNeedsDisplay:YES];
+                        return;
+                    }
+                }
             }
         }
     }
+}
+
+/// 手动定速快捷档
+- (void)fanApplyQuickPercent:(double)pct {
+    pct = MAX(0.0, MIN(100.0, pct));
+    if (fabs(self.fanManualPercent - pct) < 0.01) return;
+    self.fanManualPercent = pct;
+    [self setNeedsDisplay:YES];
+    if (self.onFanManualPercentChanged) self.onFanManualPercentChanged(pct);
 }
 
 /// 手动滑块：按 x 在轨道里的位置换算 0–100%，步进 5%
@@ -869,11 +922,31 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     if (_page == MGPageFan && _fanSliderDragging) {
         NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         [self fanSliderSetFromPoint:p];
+        return;
+    }
+    if (_page == MGPageFan && _fanDragPointIndex >= 0 && !NSIsEmptyRect(_fanCurvePlotRect)) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        CGFloat px = _fanCurvePlotRect.origin.x, py = _fanCurvePlotRect.origin.y;
+        CGFloat pw = _fanCurvePlotRect.size.width, ph = _fanCurvePlotRect.size.height;
+        if (pw <= 1 || ph <= 1) return;
+        double t = 35.0 + ((p.x - px) / pw) * 65.0;
+        double pct = (1.0 - (p.y - py) / ph) * 100.0;
+        [[MGFanControl shared] setCurvePoint:(MGFanCurvePoint){t, pct}
+                                     atIndex:_fanDragPointIndex commit:NO];
+        [self setNeedsDisplay:YES];
     }
 }
 
 - (void)mouseUp:(NSEvent *)event {
     _fanSliderDragging = NO;
+    if (_fanDragPointIndex >= 0) {
+        MGFanControl *fc = [MGFanControl shared];
+        MGFanCurvePoint pt = [fc curvePointAtIndex:_fanDragPointIndex];
+        [fc setCurvePoint:pt atIndex:_fanDragPointIndex commit:YES];
+        _fanDragPointIndex = -1;
+        [self setNeedsDisplay:YES];
+        if (self.onFanCurveChanged) self.onFanCurveChanged();
+    }
 }
 
 #pragma mark - 布局

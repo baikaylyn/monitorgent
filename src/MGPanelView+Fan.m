@@ -25,6 +25,80 @@ static double MGFanHeatFrac(double t) {
     return MAX(0.0, MIN(1.0, f));
 }
 
+/// 风扇叶片：从轮毂出发、外端拉宽的弯曲叶形，绕中心均布 n 片。
+/// 几何与 mockups/fan-panel-unlocked.html 的 buildFanBlades 完全一致（60 单位视框）。
+static void MGDrawFanBlades(CGFloat cx, CGFloat cy, CGFloat scale, CGFloat rLen, CGFloat rWide,
+                            int n, CGFloat angleDeg, NSColor *color) {
+    for (int i = 0; i < n; i++) {
+        NSBezierPath *p = [NSBezierPath bezierPath];
+        [p moveToPoint:NSMakePoint(0, -rLen * 0.22)];
+        [p curveToPoint:NSMakePoint(rWide * 0.82, -rLen)
+           controlPoint1:NSMakePoint(rWide * 0.55, -rLen * 0.55)
+           controlPoint2:NSMakePoint(rWide * 1.10, -rLen * 0.82)];
+        [p curveToPoint:NSMakePoint(0, -rLen * 0.22)
+           controlPoint1:NSMakePoint(rWide * 0.55, -rLen * 1.12)
+           controlPoint2:NSMakePoint(rWide * 0.18, -rLen * 0.78)];
+        [p closePath];
+        NSAffineTransform *t = [NSAffineTransform transform];
+        [t translateXBy:cx yBy:cy];
+        [t rotateByDegrees:angleDeg + i * 360.0 / (CGFloat)n];
+        [t scaleBy:scale];
+        [p transformUsingAffineTransform:t];
+        [[color colorWithAlphaComponent:0.9] setFill];
+        [p fill];
+    }
+}
+
+/// 主卡风扇盘：外圈是量程进度弧（转速占量程的比例，颜色跟当前热源温度），里面 5 片叶跟着角度转。
+/// 转速 0 时叶片不动，只留灰轨道；转速越快弧越长、越亮。
+static void MGDrawFanDisc(NSRect box, CGFloat angleDeg, double frac, NSColor *ringColor) {
+    CGFloat cx = NSMidX(box), cy = NSMidY(box);
+    CGFloat s = box.size.width / 60.0;
+    CGFloat r = 26.5 * s;
+    CGFloat lw = 3.2 * s;
+
+    NSBezierPath *track = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - r, cy - r, r * 2, r * 2)];
+    track.lineWidth = lw;
+    [[[NSColor labelColor] colorWithAlphaComponent:0.10] setStroke];
+    [track stroke];
+
+    if (frac > 0.002) {
+        // 用户空间 y 向下：270° 是正上方，角度递增在视觉上就是顺时针（从 12 点开始画）
+        NSBezierPath *arc = [NSBezierPath bezierPath];
+        [arc appendBezierPathWithArcWithCenter:NSMakePoint(cx, cy) radius:r
+                                    startAngle:270.0
+                                      endAngle:270.0 + 360.0 * MAX(0.0, MIN(1.0, frac))
+                                     clockwise:NO];
+        arc.lineWidth = lw;
+        arc.lineCapStyle = NSLineCapStyleRound;
+        [[ringColor colorWithAlphaComponent:0.55 + 0.45 * MAX(0.0, MIN(1.0, frac))] setStroke];
+        [arc stroke];
+    }
+
+    MGDrawFanBlades(cx, cy, s, 23, 11, 5, angleDeg, MGAccentSystem());
+
+    NSBezierPath *hub = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 6 * s, cy - 6 * s, 12 * s, 12 * s)];
+    [[NSColor windowBackgroundColor] setFill];
+    [hub fill];
+    hub.lineWidth = 1.6 * s;
+    [[MGAccentSystem() colorWithAlphaComponent:0.95] setStroke];
+    [hub stroke];
+}
+
+/// 逐台风扇行里的小风扇（16px，无外圈弧）
+static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
+    CGFloat cx = NSMidX(box), cy = NSMidY(box);
+    CGFloat s = box.size.width / 20.0;
+    MGDrawFanBlades(cx, cy, s, 8, 3.8, 5, angleDeg, MGAccentSystem());
+    CGFloat hr = 2.2 * s;
+    NSBezierPath *hub = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - hr, cy - hr, hr * 2, hr * 2)];
+    [[NSColor windowBackgroundColor] setFill];
+    [hub fill];
+    hub.lineWidth = 1.4 * s;
+    [[MGAccentSystem() colorWithAlphaComponent:0.9] setStroke];
+    [hub stroke];
+}
+
 - (CGFloat)layoutFanAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                      s:(MGSnapshot *)s draw:(BOOL)draw {
     NSColor *primary   = [NSColor labelColor];
@@ -68,7 +142,7 @@ static double MGFanHeatFrac(double t) {
     // ---------- 主卡：转速 + 量程 + 撞上的温度 ----------
     {
         NSString *key = @"fan.main";
-        const CGFloat titleH = 16, bigH = 30, sparkH = 26, barH = 6, noteH = 13;
+        const CGFloat titleH = 16, bigH = 48, sparkH = 26, barH = 6, noteH = 13;   // bigH=48 是给左侧 48px 风扇盘留的
         CGFloat extra = [self hoverExtraForCard:key cells:6];
         CGFloat cardH = kMGCardPad + titleH + bigH + 6 + sparkH + 8 + barH + 6 + noteH + kMGCardPad + extra;
 
@@ -104,21 +178,28 @@ static double MGFanHeatFrac(double t) {
             MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5,
                        badgeColor, NSFontWeightMedium, NSTextAlignmentCenter, NO);
 
-            // 大字转速 + 右侧温度
+            // 左边 48px 风扇盘（叶片随 RPM 真转，外圈弧是量程占比）+ 大字转速 + 右侧温度
             cy += titleH;
+            NSColor *ringColor = isnan(hotT) ? MGAccentSystem() : MGTempColor(hotT);
+            CGFloat angle0 = _fanAngle[0];
+            const char *angEnv = getenv("MG_RENDER_FAN_ANGLE");   // 离屏核对叶片角度用
+            if (angEnv && angEnv[0]) angle0 = (CGFloat)atof(angEnv);
+            MGDrawFanDisc(NSMakeRect(x0 + kMGCardPad, cy, 48, 48), angle0, frac, ringColor);
+
+            CGFloat tx = x0 + kMGCardPad + 48 + 6;
             NSString *rpmStr = isnan(rpm) ? @"—" : [NSString stringWithFormat:@"%.0f", rpm];
-            MGDrawText(rpmStr, NSMakeRect(x0 + kMGCardPad, cy, 130, 28), 24, primary,
+            MGDrawText(rpmStr, NSMakeRect(tx, cy + 9, 130, 28), 24, primary,
                        NSFontWeightSemibold, NSTextAlignmentLeft, NO);
             CGFloat rpmW = MGTextWidth(rpmStr, 24, NSFontWeightSemibold, NO);
-            MGDrawText(@"RPM", NSMakeRect(x0 + kMGCardPad + rpmW + 4, cy + 12, 40, 13), 10,
+            MGDrawText(@"RPM", NSMakeRect(tx + rpmW + 4, cy + 25, 40, 13), 10,
                        tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
 
             if (!isnan(hotT)) {
                 MGDrawText([NSString stringWithFormat:@"%.1f °C", hotT],
-                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 1, 90, 20), 17,
+                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 7, 90, 20), 17,
                            MGTempColor(hotT), NSFontWeightSemibold, NSTextAlignmentRight, NO);
                 MGDrawText([NSString stringWithUTF8String:hotName],
-                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 21, 90, 11), 9.5,
+                           NSMakeRect(x0 + cw - kMGCardPad - 90, cy + 27, 90, 11), 9.5,
                            tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
             }
 
@@ -184,10 +265,11 @@ static double MGFanHeatFrac(double t) {
                 double m = fans.fan[i].minRPM, x = fans.fan[i].maxRPM;
                 double fr = (!isnan(r) && !isnan(m) && !isnan(x) && x > m)
                           ? MAX(0.0, MIN(1.0, (r - m) / (x - m))) : 0;
+                MGDrawFanMini(NSMakeRect(x0 + kMGCardPad, cy + 3, 16, 16), _fanAngle[i < kMGMaxFans ? i : 0]);
                 MGDrawText([NSString stringWithFormat:@"风扇 %d", i + 1],
-                           NSMakeRect(x0 + kMGCardPad, cy + 4, 60, 13), 10,
+                           NSMakeRect(x0 + kMGCardPad + 20, cy + 4, 56, 13), 10,
                            secondary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
-                MGDrawBar(NSMakeRect(x0 + kMGCardPad + 62, cy + 8, innerW - 150, 6), fr,
+                MGDrawBar(NSMakeRect(x0 + kMGCardPad + 78, cy + 8, innerW - 166, 6), fr,
                           MGAccentSystem());
                 MGDrawText(isnan(r) ? @"—" : [NSString stringWithFormat:@"%.0f RPM", r],
                            NSMakeRect(x0 + kMGCardPad + innerW - 84, cy + 3, 84, 13), 10,

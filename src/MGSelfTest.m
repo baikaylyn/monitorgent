@@ -597,8 +597,11 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
             MGFans fs;
             memset(&fs, 0, sizeof(fs));
             fs.count = fixtureFans;
+            const char *rpmEnv = getenv("MG_FIXTURE_FAN_RPM");   // 截图核对高转速外圈弧用
+            double rpmOverride = (rpmEnv && rpmEnv[0]) ? atof(rpmEnv) : 0;
             for (int i = 0; i < fixtureFans; i++) {
                 fs.fan[i].actualRPM = (fixtureFans == 1) ? 2496 : (1290 + i * 620);
+                if (rpmOverride > 0) fs.fan[i].actualRPM = rpmOverride;
                 fs.fan[i].minRPM = 1200;
                 fs.fan[i].maxRPM = 6800;
                 fs.fan[i].targetRPM = fs.fan[i].actualRPM + 24;

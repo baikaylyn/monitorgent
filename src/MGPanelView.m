@@ -401,6 +401,7 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
 
     d.paging = src.paging;
     d.pingMs = MG_EASE(@"ping", src.pingMs);
+    d.fans = src.fans;   // 风扇页：风扇读数不缓动（转速本身由系统平滑），必须原样带过来
     return d;
 }
 
@@ -531,6 +532,18 @@ static NSInteger MGMaxFPS(void) {
     if (_reveal < 1) _reveal = MIN(1, _reveal + dt / 0.42);
     if (_pageReveal < 1) _pageReveal = MIN(1, _pageReveal + dt / 0.22);
     _pulse = fmodf(_pulse + (CGFloat)(dt / 1.4), 1.0f);
+
+    // 风扇叶片：按各自 RPM 推进角度（rpm × 0.20 度/秒，与 mockups/fan-panel-unlocked.html 同一套换算）。
+    // 2480 RPM ≈ 1.4 圈/秒，6800 ≈ 3.8 圈/秒；风扇页可见时跑满刷新率，别让高速旋转被打成跳跃。
+    if (_snapshot.fans.count > 0) {
+        int n = MIN(_snapshot.fans.count, kMGMaxFans);
+        for (int i = 0; i < n; i++) {
+            double r = _snapshot.fans.fan[i].actualRPM;
+            if (isnan(r) || r < 0) r = 0;
+            _fanAngle[i] = (CGFloat)fmod(_fanAngle[i] + r * 0.20 * dt, 360.0);
+        }
+        if (_page == MGPageFan) entering = YES;
+    }
     if (_pillReady && (_pillV != 0 || fabs(_pillX - (_tabRects[_page].origin.x + 3)) > 0.3)) entering = YES;
 
     static int dbgOn = -1;

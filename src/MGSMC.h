@@ -38,4 +38,16 @@ BOOL MGSMCReadNamed(const char *name, double *out);
 /// 枚举全部键。返回数量，*outKeys 由调用方 free()
 int MGSMCListKeys(MGSMCKey *_Nullable *_Nonnull outKeys);
 
+#pragma mark - 写（需要 root）
+
+/// 写原始字节。size 必须等于该键在芯片上的真实长度（先查 keyInfo），不要超长。
+BOOL MGSMCWriteRaw(uint32_t code, const uint8_t *bytes, uint32_t size);
+
+/// 在已打开的连接上写一个键：先校验键存在，且大小与给出的一致
+BOOL MGSMCWriteNamed(const char *name, const void *bytes, uint32_t size);
+
+/// 便捷：写 flt（4 字节）与 ui8（1 字节），写前校验键的数据类型
+BOOL MGSMCWriteFloatNamed(const char *name, float value);
+BOOL MGSMCWriteU8Named(const char *name, uint8_t value);
+
 NS_ASSUME_NONNULL_END

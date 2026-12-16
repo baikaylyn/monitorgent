@@ -182,6 +182,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     [self buildPopover];
 
     [self applyAppearanceAndStyle];
+    [self setupFanControl];
 
     // 历史 / 降频 / 告警共用同一帧快照：先建好，首帧采样时一起喂。
     // 历史库第一次打开会建目录 + 建表，放在这里只做一次。
@@ -244,6 +245,8 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)note {
+    // 退出前把控制权交还系统；组件在连接断开时也会兜底把 F*Md 写回 0
+    [[MGFanControl shared] handbackToSystemWithReason:@"退出 App"];
     [_sampler stop];
     [_history flush];   // 把最后一个不满 60 秒的窗口落盘，别丢掉退出前的数据
 }
@@ -383,6 +386,84 @@ static const CGFloat kMGStatusIconSize = 16;
         [self applyHistorySeriesForRange:self->_panelView.historyRange];
         [self resizePanelToFit];
     };
+}
+
+#pragma mark - 风扇调速（执行层）
+
+- (void)syncFanPanel {
+    MGFanControl *fc = [MGFanControl shared];
+    _panelView.fanMode = (NSInteger)fc.mode;
+    _panelView.fanManualPercent = fc.manualPercent;
+    _panelView.fanExecutorAvailable = fc.executorAvailable;
+    _panelView.fanControlNote = fc.lastExecutorError ?: @"";
+    [_panelView setNeedsDisplay:YES];
+}
+
+- (void)setupFanControl {
+    MGFanControl *fc = [MGFanControl shared];
+    __weak typeof(self) weakSelf = self;
+
+    fc.onStateChanged = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        [self2 syncFanPanel];
+        if (self2->_popover.isShown) [self2 resizePanelToFit];
+    };
+
+    _panelView.onFanModeChanged = ^(NSInteger mode) {
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        MGFanControl *c = [MGFanControl shared];
+        if ((MGFanMode)mode == MGFanModeAuto) {
+            [c handbackToSystemWithReason:@"切回系统自动"];
+        } else {
+            c.mode = (MGFanMode)mode;
+            if (self2->_lastSnapshot) [c applySnapshot:self2->_lastSnapshot];
+            [c noteModeEvent:(MGFanMode)mode];
+        }
+        [self2 syncFanPanel];
+        if (self2->_popover.isShown) [self2 resizePanelToFit];
+    };
+
+    _panelView.onFanManualPercentChanged = ^(double percent) {
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        MGFanControl *c = [MGFanControl shared];
+        c.manualPercent = percent;
+        if (self2->_lastSnapshot) [c applySnapshot:self2->_lastSnapshot];
+    };
+
+    _panelView.onFanHandback = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        [[MGFanControl shared] handbackToSystemWithReason:@"用户点恢复系统控制"];
+        [self2 syncFanPanel];
+        if (self2->_popover.isShown) [self2 resizePanelToFit];
+    };
+
+    _panelView.onFanInstallHelper = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        if (self2->_panelView.fanInstalling) return;
+        self2->_panelView.fanInstalling = YES;
+        self2->_panelView.fanControlNote = @"正在等待管理员授权…";
+        [self2->_panelView setNeedsDisplay:YES];
+        [[MGFanControl shared] installHelperWithCompletion:^(BOOL ok, NSString *message) {
+            __strong typeof(weakSelf) self3 = weakSelf;
+            if (!self3) return;
+            self3->_panelView.fanInstalling = NO;
+            self3->_panelView.fanControlNote = message ?: @"";
+            [self3 syncFanPanel];
+            if (self3->_popover.isShown) [self3 resizePanelToFit];
+        }];
+    };
+
+    [self syncFanPanel];
+    [fc refreshExecutorAvailabilityWithCompletion:^(BOOL available) {
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        [self2 syncFanPanel];
+    }];
 }
 
 #pragma mark - 更新检查
@@ -588,6 +669,10 @@ static const CGFloat kMGStatusIconSize = 16;
     [_throttle observeSnapshot:snapshot];
     _lastThrottle = [_throttle state];
     [_alerts evaluateSnapshot:snapshot];
+
+    // 风扇调速：按当前模式把目标转速写进 SMC（只在已装组件且非系统自动时生效）
+    [[MGFanControl shared] applySnapshot:snapshot];
+    [self syncFanPanel];
 
     // 后台异常程序检测：能耗榜 + 「近 5 分钟整机温度变化」一起喂进去打分
     {

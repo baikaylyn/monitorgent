@@ -342,45 +342,280 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
         y = cardTop + cardH + kMGGap;
     }
 
-    // ---------- 调速：只读说明 ----------
+    // ---------- 调速 ----------
     {
-        const CGFloat titleH = 16, bodyH = 30;
-        // 有事件（接管 / 交还 / 高温回退 / 除尘）就多一行，别把它塞进原来的两行正文里
+        const CGFloat titleH = 16;
+        BOOL avail = self.fanExecutorAvailable;
+        NSInteger mode = self.fanMode;
+        NSString *note = self.fanControlNote ?: @"";
         NSString *event = [MGFanControl shared].lastEventText;
         const CGFloat eventH = event.length ? 14 : 0;
-        CGFloat cardH = kMGCardPad + titleH + bodyH + eventH + kMGCardPad;
-        CGFloat cardTop = y;
-        if (draw) {
-            MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+
+        _fanModeRects[0] = _fanModeRects[1] = _fanModeRects[2] = NSZeroRect;
+        _fanSliderRect = NSZeroRect;
+        _fanInstallRect = NSZeroRect;
+        _fanHandbackRect = NSZeroRect;
+        _fanSliderDragging = _fanSliderDragging && avail && mode == 1;
+
+        if (!avail) {
+            // 还没装特权组件：只剩一按钮，不画假控件
+            const CGFloat bodyH = 30, btnH = 26, noteH = note.length ? 14 : 0;
+            CGFloat cardH = kMGCardPad + titleH + bodyH + 6 + btnH
+                          + (noteH ? 4 + noteH : 0) + eventH + kMGCardPad;
+            CGFloat cardTop = y;
+            if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+            [self registerCard:@"fan.control" rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentSystem()];
+            CGFloat cy = cardTop + kMGCardPad;
+            NSRect install = NSMakeRect(x0 + kMGCardPad, cy + titleH + bodyH + 6, innerW, btnH);
+            _fanInstallRect = install;
+
+            if (draw) {
+                MGDrawText(@"调速", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+                           secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                NSString *badge = @"未安装组件";
+                NSColor *bc = MGTertiary();
+                CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
+                NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
+                NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
+                [[bc colorWithAlphaComponent:0.14] setFill];
+                [bp fill];
+                MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5, bc,
+                           NSFontWeightMedium, NSTextAlignmentCenter, NO);
+
+                cy += titleH;
+                MGDrawText(@"装一次特权组件（需要管理员密码），即可手动定速与温控曲线。",
+                           NSMakeRect(x0 + kMGCardPad, cy, innerW, 13), 9.5, tertiary,
+                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                MGDrawText(@"写入按每台风扇量程钳制，App 退出自动交还系统。",
+                           NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 13), 9.5, tertiary,
+                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
+
+                // 按钮
+                NSBezierPath *btn = [NSBezierPath bezierPathWithRoundedRect:install xRadius:8 yRadius:8];
+                [[MGAccentSystem() colorWithAlphaComponent:self.fanInstalling ? 0.08 : 0.16] setFill];
+                [btn fill];
+                [[MGAccentSystem() colorWithAlphaComponent:self.fanInstalling ? 0.2 : 0.42] setStroke];
+                btn.lineWidth = 1;
+                [btn stroke];
+                MGDrawText(self.fanInstalling ? @"正在安装…" : @"安装调速组件",
+                           NSMakeRect(install.origin.x, install.origin.y + 5, install.size.width, 16), 10.5,
+                           self.fanInstalling ? tertiary : MGAccentSystem(),
+                           NSFontWeightSemibold, NSTextAlignmentCenter, NO);
+
+                if (note.length) {
+                    MGDrawText(note, NSMakeRect(x0 + kMGCardPad, cy + bodyH + 6 + btnH + 4, innerW, 12), 9,
+                               MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                }
+                if (event.length) {
+                    MGDrawText([@"最近 · " stringByAppendingString:event],
+                               NSMakeRect(x0 + kMGCardPad, cy + bodyH + 6 + btnH + (noteH ? 4 + noteH : 0), innerW, 12), 9,
+                               MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                }
+            }
+            y = cardTop + cardH + kMGGap;
+        } else {
+            // 已解锁：三档模式 + 手动滑块 / 温控曲线 + 一键交还
+            const CGFloat segH = 24;
+            BOOL isManual = (mode == 1);
+            BOOL isCurve = (mode == 2);
+            const CGFloat bodyH = (isManual || isCurve) ? 46 : 30;
+            BOOL showHandback = (mode != 0);
+            const CGFloat btnH = 24;
+            const CGFloat noteH = note.length ? 14 : 0;
+            CGFloat cardH = kMGCardPad + titleH + 6 + segH + 8 + bodyH
+                          + (showHandback ? 8 + btnH : 0) + noteH + eventH + kMGCardPad;
+            CGFloat cardTop = y;
+            if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+            [self registerCard:@"fan.control" rect:NSMakeRect(x0, cardTop, cw, cardH) tint:MGAccentSystem()];
             CGFloat cy = cardTop + kMGCardPad;
 
-            MGDrawText(@"调速 · 仍为只读", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
-                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
-            NSString *badge = @"只读模式";
-            NSColor *bc = MGTertiary();
-            CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
-            NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
-            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
-            [[bc colorWithAlphaComponent:0.14] setFill];
-            [bp fill];
-            MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5, bc,
-                       NSFontWeightMedium, NSTextAlignmentCenter, NO);
-
-            cy += titleH;
-            MGDrawText(@"本版只能读转速，不写任何 SMC 键。手动定速与温控曲线仍在开发中，",
-                       NSMakeRect(x0 + kMGCardPad, cy, innerW, 13), 9.5, tertiary,
-                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
-            MGDrawText(@"等有风扇的机器验证通过再放出，现在不影响以上读数。",
-                       NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 13), 9.5, tertiary,
-                       NSFontWeightRegular, NSTextAlignmentLeft, NO);
-
-            if (event.length) {
-                MGDrawText([@"最近 · " stringByAppendingString:event],
-                           NSMakeRect(x0 + kMGCardPad, cy + 30, innerW, 12), 9,
-                           MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            // 档位矩形：量高度那次也要算，鼠标命中才准
+            CGFloat segW = (innerW - 4) / 3.0;
+            for (int i = 0; i < 3; i++) {
+                _fanModeRects[i] = NSMakeRect(x0 + kMGCardPad + i * (segW + 2),
+                                              cy + titleH + 6, segW, segH);
             }
+            CGFloat bodyTop = cy + titleH + 6 + segH + 8;
+            if (isManual) {
+                _fanSliderRect = NSMakeRect(x0 + kMGCardPad, bodyTop + 26, innerW, 16);
+            }
+            if (showHandback) {
+                _fanHandbackRect = NSMakeRect(x0 + kMGCardPad,
+                                              bodyTop + bodyH + 8, innerW, btnH);
+            }
+
+            if (draw) {
+                NSString *modeName = (mode == 0) ? @"系统自动" : (isManual ? @"手动定速" : @"温控曲线");
+                NSColor *modeColor = (mode == 0) ? MGAccentSystem() : MGAccentWarm();
+                MGDrawText(@"调速", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+                           secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                CGFloat bw = MGTextWidth(modeName, 9.5, NSFontWeightMedium, NO) + 14;
+                NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
+                NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
+                [[modeColor colorWithAlphaComponent:0.16] setFill];
+                [bp fill];
+                MGDrawText(modeName, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5,
+                           modeColor, NSFontWeightMedium, NSTextAlignmentCenter, NO);
+
+                // 三档分段控件
+                NSArray<NSString *> *titles = @[@"系统自动", @"手动定速", @"温控曲线"];
+                for (int i = 0; i < 3; i++) {
+                    NSRect r = _fanModeRects[i];
+                    BOOL sel = ((NSInteger)i == mode);
+                    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:7 yRadius:7];
+                    if (sel) {
+                        [[MGAccentSystem() colorWithAlphaComponent:0.18] setFill];
+                        [p fill];
+                        [[MGAccentSystem() colorWithAlphaComponent:0.5] setStroke];
+                        p.lineWidth = 1;
+                        [p stroke];
+                    } else {
+                        [[[NSColor labelColor] colorWithAlphaComponent:0.05] setFill];
+                        [p fill];
+                    }
+                    MGDrawText(titles[i], NSMakeRect(r.origin.x, r.origin.y + 5, r.size.width, 14), 10,
+                               sel ? primary : secondary,
+                               sel ? NSFontWeightSemibold : NSFontWeightRegular,
+                               NSTextAlignmentCenter, NO);
+                }
+
+                // 当前热源温度与百分比（手动/曲线都会用到）
+                double hot = NAN;
+                {
+                    double cands[3] = { s.temps.cpuP, s.temps.cpuE, s.temps.gpu };
+                    for (int i = 0; i < 3; i++) {
+                        if (isnan(cands[i])) continue;
+                        if (isnan(hot) || cands[i] > hot) hot = cands[i];
+                    }
+                }
+                double pct = 0;
+                if (isManual) pct = [MGFanControl clampPercent:self.fanManualPercent];
+                else if (isCurve) pct = [MGFanControl percentForTemperature:hot curve:[MGFanControl defaultCurve]];
+
+                if (mode == 0) {
+                    MGDrawText(@"由 macOS 自动调节转速，本 App 不写任何 SMC 键。",
+                               NSMakeRect(x0 + kMGCardPad, bodyTop, innerW, 13), 9.5, tertiary,
+                               NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                    MGDrawText(@"切到手动定速或温控曲线，才会接管并写 F*Md / F*Tg。",
+                               NSMakeRect(x0 + kMGCardPad, bodyTop + 14, innerW, 13), 9.5, tertiary,
+                               NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                } else if (isManual) {
+                    // 大字百分比 + 右侧预计转速
+                    NSString *pctStr = [NSString stringWithFormat:@"%.0f%%", pct];
+                    MGDrawText(pctStr, NSMakeRect(x0 + kMGCardPad, bodyTop, 80, 22), 18, primary,
+                               NSFontWeightSemibold, NSTextAlignmentLeft, NO);
+                    double rpm0 = fans.count > 0 ? [MGFanControl rpmForPercent:pct
+                                                                         minRPM:fans.fan[0].minRPM
+                                                                         maxRPM:fans.fan[0].maxRPM] : NAN;
+                    NSString *preview = isnan(rpm0) ? @""
+                        : [NSString stringWithFormat:@"≈ %.0f RPM%@", rpm0,
+                           fans.count > 1 ? [NSString stringWithFormat:@" · %d 台风扇", fans.count] : @""];
+                    MGDrawText(preview, NSMakeRect(x0 + kMGCardPad + innerW * 0.35, bodyTop + 6, innerW * 0.65, 13), 9.5,
+                               tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+
+                    // 滑块
+                    NSRect tr = NSMakeRect(_fanSliderRect.origin.x, _fanSliderRect.origin.y + 5,
+                                           _fanSliderRect.size.width, 6);
+                    NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:3 yRadius:3];
+                    [[[NSColor labelColor] colorWithAlphaComponent:0.12] setFill];
+                    [track fill];
+                    CGFloat fillW = tr.size.width * pct / 100.0;
+                    if (fillW > 0.5) {
+                        NSRect fr = NSMakeRect(tr.origin.x, tr.origin.y, MAX(6.0, fillW), 6);
+                        NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:fr xRadius:3 yRadius:3];
+                        [MGAccentSystem() setFill];
+                        [fp fill];
+                    }
+                    CGFloat tx = tr.origin.x + tr.size.width * pct / 100.0;
+                    NSRect thumb = NSMakeRect(tx - 6, _fanSliderRect.origin.y + 2, 12, 12);
+                    NSBezierPath *tp = [NSBezierPath bezierPathWithOvalInRect:thumb];
+                    [[NSColor windowBackgroundColor] setFill];
+                    [tp fill];
+                    tp.lineWidth = 2;
+                    [MGAccentSystem() setStroke];
+                    [tp stroke];
+                } else {
+                    // 温控曲线：默认 5 点曲线，标出当前温度落在哪
+                    NSRect cr = NSMakeRect(x0 + kMGCardPad, bodyTop, innerW, 30);
+                    NSBezierPath *base = [NSBezierPath bezierPath];
+                    [base moveToPoint:NSMakePoint(cr.origin.x, cr.origin.y + cr.size.height)];
+                    [base lineToPoint:NSMakePoint(cr.origin.x + cr.size.width, cr.origin.y + cr.size.height)];
+                    base.lineWidth = 1;
+                    [[[NSColor labelColor] colorWithAlphaComponent:0.12] setStroke];
+                    [base stroke];
+
+                    NSArray<NSValue *> *curve = [MGFanControl defaultCurve];
+                    NSBezierPath *line = [NSBezierPath bezierPath];
+                    BOOL started = NO;
+                    for (NSValue *v in curve) {
+                        MGFanCurvePoint cp; [v getValue:&cp size:sizeof(cp)];
+                        CGFloat fx = MAX(0.0, MIN(1.0, (cp.temp - 45.0) / 50.0));
+                        CGFloat fy = MAX(0.0, MIN(1.0, cp.percent / 100.0));
+                        NSPoint pt = NSMakePoint(cr.origin.x + fx * cr.size.width,
+                                                 cr.origin.y + cr.size.height - fy * cr.size.height);
+                        if (!started) { [line moveToPoint:pt]; started = YES; } else [line lineToPoint:pt];
+                        [[MGTempColor(cp.temp) colorWithAlphaComponent:0.9] setFill];
+                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 2, pt.y - 2, 4, 4)] fill];
+                    }
+                    line.lineWidth = 1.8;
+                    [MGAccentSystem() setStroke];
+                    [line stroke];
+
+                    if (!isnan(hot)) {
+                        CGFloat fx = MAX(0.0, MIN(1.0, (hot - 45.0) / 50.0));
+                        CGFloat fy = MAX(0.0, MIN(1.0, pct / 100.0));
+                        NSPoint pt = NSMakePoint(cr.origin.x + fx * cr.size.width,
+                                                 cr.origin.y + cr.size.height - fy * cr.size.height);
+                        NSBezierPath *mark = [NSBezierPath bezierPath];
+                        [mark moveToPoint:NSMakePoint(pt.x, cr.origin.y)];
+                        [mark lineToPoint:NSMakePoint(pt.x, cr.origin.y + cr.size.height)];
+                        mark.lineWidth = 1;
+                        CGFloat dash[2] = {2, 2};
+                        [mark setLineDash:dash count:2 phase:0];
+                        [[MGAccentWarm() colorWithAlphaComponent:0.7] setStroke];
+                        [mark stroke];
+                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 3, pt.y - 3, 6, 6)] fill];
+                        [[MGAccentWarm() colorWithAlphaComponent:1.0] setFill];
+                        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x - 3, pt.y - 3, 6, 6)] fill];
+                    }
+
+                    double rpm0 = fans.count > 0 ? [MGFanControl rpmForPercent:pct
+                                                                         minRPM:fans.fan[0].minRPM
+                                                                         maxRPM:fans.fan[0].maxRPM] : NAN;
+                    NSString *cap = [NSString stringWithFormat:@"50 °C 起转 · 95 °C 全速 · 当前 %.1f °C → %.0f%%%@",
+                                     isnan(hot) ? 0.0 : hot, pct,
+                                     isnan(rpm0) ? @"" : [NSString stringWithFormat:@" → %.0f RPM", rpm0]];
+                    MGDrawText(cap, NSMakeRect(x0 + kMGCardPad, bodyTop + 34, innerW, 12), 9,
+                               tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                }
+
+                // 一键交还
+                if (showHandback) {
+                    NSRect r = _fanHandbackRect;
+                    NSBezierPath *btn = [NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8];
+                    [[[NSColor labelColor] colorWithAlphaComponent:0.06] setFill];
+                    [btn fill];
+                    [[[NSColor labelColor] colorWithAlphaComponent:0.14] setStroke];
+                    btn.lineWidth = 1;
+                    [btn stroke];
+                    MGDrawText(@"恢复系统控制", NSMakeRect(r.origin.x, r.origin.y + 5, r.size.width, 15), 10,
+                               secondary, NSFontWeightMedium, NSTextAlignmentCenter, NO);
+                }
+
+                CGFloat noteY = bodyTop + bodyH + (showHandback ? 8 + btnH : 0);
+                if (note.length) {
+                    MGDrawText(note, NSMakeRect(x0 + kMGCardPad, noteY, innerW, 12), 9,
+                               MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                    noteY += noteH;
+                }
+                if (event.length) {
+                    MGDrawText([@"最近 · " stringByAppendingString:event],
+                               NSMakeRect(x0 + kMGCardPad, noteY, innerW, 12), 9,
+                               MGAccentWarm(), NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                }
+            }
+            y = cardTop + cardH + kMGGap;
         }
-        y = cardTop + cardH;
     }
 
     return y;

@@ -62,6 +62,11 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
         // 更新卡默认文案：离屏渲染（fixture）没有 AppDelegate，靠它保证金标稳定、且不写死版本号
         _updateTitle = @"检查更新";
         _updateNote = @"点一下检查是否有新版本";
+        _fanMode = 0;
+        _fanManualPercent = 50.0;
+        _fanExecutorAvailable = NO;
+        _fanInstalling = NO;
+        _fanControlNote = @"";
         _page = MGPageOverview;
         _visiblePages = MGDefaultPagesForFanCount(0);
         _eased = [NSMutableDictionary dictionary];
@@ -817,6 +822,58 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             return;
         }
     }
+
+    // 「风扇」页：调速卡
+    if (_page == MGPageFan) {
+        if (!_fanExecutorAvailable) {
+            if (!NSIsEmptyRect(_fanInstallRect) && NSPointInRect(p, _fanInstallRect)) {
+                if (self.onFanInstallHelper) self.onFanInstallHelper();
+                return;
+            }
+        } else {
+            for (int i = 0; i < 3; i++) {
+                if (!NSIsEmptyRect(_fanModeRects[i]) && NSPointInRect(p, _fanModeRects[i])) {
+                    if (self.fanMode != i) {
+                        if (self.onFanModeChanged) self.onFanModeChanged(i);
+                    }
+                    return;
+                }
+            }
+            if (!NSIsEmptyRect(_fanHandbackRect) && NSPointInRect(p, _fanHandbackRect)) {
+                if (self.onFanHandback) self.onFanHandback();
+                return;
+            }
+            if (self.fanMode == 1 && !NSIsEmptyRect(_fanSliderRect) &&
+                NSPointInRect(p, NSInsetRect(_fanSliderRect, 0, -6))) {
+                _fanSliderDragging = YES;
+                [self fanSliderSetFromPoint:p];
+                return;
+            }
+        }
+    }
+}
+
+/// 手动滑块：按 x 在轨道里的位置换算 0–100%，步进 5%
+- (void)fanSliderSetFromPoint:(NSPoint)p {
+    if (NSIsEmptyRect(_fanSliderRect)) return;
+    double f = (p.x - _fanSliderRect.origin.x) / MAX(1.0, _fanSliderRect.size.width);
+    f = MAX(0.0, MIN(1.0, f));
+    double pct = round(f * 20.0) * 5.0;
+    if (pct == self.fanManualPercent) return;
+    self.fanManualPercent = pct;
+    [self setNeedsDisplay:YES];
+    if (self.onFanManualPercentChanged) self.onFanManualPercentChanged(pct);
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (_page == MGPageFan && _fanSliderDragging) {
+        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+        [self fanSliderSetFromPoint:p];
+    }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    _fanSliderDragging = NO;
 }
 
 #pragma mark - 布局

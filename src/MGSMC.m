@@ -176,3 +176,45 @@ int MGSMCListKeys(MGSMCKey **outKeys) {
     *outKeys = keys;
     return (int)n;
 }
+
+#pragma mark - 写
+
+BOOL MGSMCWriteRaw(uint32_t code, const uint8_t *bytes, uint32_t size) {
+    if (!g_smc || !bytes || size == 0 || size > 32) return NO;
+    SMCParamStruct in = {0}, out = {0};
+    in.key = code;
+    in.keyInfo.dataSize = size;
+    in.data8 = 6;   // kSMCWriteKey
+    memcpy(in.bytes, bytes, size);
+    return mg_call(&in, &out);
+}
+
+BOOL MGSMCWriteNamed(const char *name, const void *bytes, uint32_t size) {
+    if (!g_smc || !name || strlen(name) != 4 || !bytes || size == 0 || size > 32) return NO;
+    uint32_t code = mg_fourcc(name);
+    uint32_t realSize = 0;
+    char type[5] = {0};
+    if (!mg_key_info(code, &realSize, type)) return NO;
+    if (realSize != size) return NO;
+    return MGSMCWriteRaw(code, (const uint8_t *)bytes, size);
+}
+
+BOOL MGSMCWriteFloatNamed(const char *name, float value) {
+    if (!g_smc || !name) return NO;
+    uint32_t code = mg_fourcc(name);
+    uint32_t size = 0;
+    char type[5] = {0};
+    if (!mg_key_info(code, &size, type)) return NO;
+    if (strcmp(type, "flt") != 0 || size != 4) return NO;
+    return MGSMCWriteRaw(code, (const uint8_t *)&value, 4);
+}
+
+BOOL MGSMCWriteU8Named(const char *name, uint8_t value) {
+    if (!g_smc || !name) return NO;
+    uint32_t code = mg_fourcc(name);
+    uint32_t size = 0;
+    char type[5] = {0};
+    if (!mg_key_info(code, &size, type)) return NO;
+    if (strcmp(type, "ui8") != 0 || size != 1) return NO;
+    return MGSMCWriteRaw(code, &value, 1);
+}

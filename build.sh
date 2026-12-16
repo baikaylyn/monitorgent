@@ -17,6 +17,8 @@ echo "== 清理 =="
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build
 
 echo "== 编译 =="
+# 主程序：排除特权组件的 main（MGFanHelperMain.m 单独编译）
+MAIN_SRC="$(ls src/*.m | grep -v 'MGFanHelperMain.m')"
 clang -fobjc-arc -O2 -Wall \
       -Wno-deprecated-declarations \
       -mmacosx-version-min=13.0 \
@@ -29,9 +31,20 @@ clang -fobjc-arc -O2 -Wall \
       -framework CoreWLAN \
       -framework UserNotifications \
       -lsqlite3 \
-      src/*.m \
+      $MAIN_SRC \
       -o build/MonitorGent
 echo "   build/MonitorGent"
+
+# 特权组件：root LaunchDaemon，只做写 SMC（F*Md / F*Tg）与交还系统
+clang -fobjc-arc -O2 -Wall \
+      -Wno-deprecated-declarations \
+      -mmacosx-version-min=13.0 \
+      -isysroot "$SDK" \
+      -framework Foundation \
+      -framework IOKit \
+      src/MGFanHelperMain.m src/MGSMC.m \
+      -o build/MGFanHelper
+echo "   build/MGFanHelper"
 
 echo "== 组装 bundle =="
 cp build/MonitorGent "$APP/Contents/MacOS/MonitorGent"
@@ -44,6 +57,8 @@ fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 chmod +x "$APP/Contents/MacOS/MonitorGent"
+cp build/MGFanHelper "$APP/Contents/Resources/MGFanHelper"
+chmod +x "$APP/Contents/Resources/MGFanHelper"
 
 echo "== 签名 =="
 if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$SIGN_ID"; then

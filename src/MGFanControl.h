@@ -35,7 +35,7 @@ typedef struct {
 
 + (instancetype)shared;
 
-/// 能不能真的写 SMC。0.24.0 恒为 NO——执行层还没做
+/// 能不能真的写 SMC：特权组件已安装且 ping 通了才为 YES
 @property (nonatomic, readonly) BOOL executorAvailable;
 /// 用户是否在右键菜单里打开了「实验功能」（默认关）
 @property (nonatomic, readonly) BOOL experimentalEnabled;
@@ -44,13 +44,35 @@ typedef struct {
 @property (nonatomic) MGFanMode mode;
 @property (nonatomic) double manualPercent;
 
+/// 用户切到手动 / 曲线时记一条「已接管」事件
+- (void)noteModeEvent:(MGFanMode)mode;
+
 /// 最近一条事件（接管 / 交还 / 高温回退 / 除尘），风扇页页脚直接显示它。
 /// nil = 这次运行还没发生过任何状态变化。
 @property (nonatomic, readonly, nullable, copy) NSString *lastEventText;
 
-/// 交还系统控制：mode 回 auto 并记录原因（睡眠前、合盖、用户点恢复都走这里）。
-/// 执行层可用时还要真的把 F{i}Tg 写回系统值，这一层现在只改状态。
+/// 交还系统控制：mode 回 auto、记事件，执行层可用时同时把所有 F{i}Md 写回 0（系统自动）。
 - (void)handbackToSystemWithReason:(NSString *)reason;
+
+#pragma mark - 执行层（0.26.0 起：root 特权组件 + 写 SMC）
+
+/// 特权组件在系统里的固定位置
++ (NSString *)helperInstallPath;
++ (NSString *)helperPlistPath;
+
+/// 重新确认组件在不在、能不能连上（异步）。状态变化会触发 onStateChanged。
+- (void)refreshExecutorAvailabilityWithCompletion:(nullable void (^)(BOOL available))completion;
+/// 一键安装特权组件：弹管理员密码 → 拷组件 + LaunchDaemon → 启动 → 重新确认可用性
+- (void)installHelperWithCompletion:(void (^)(BOOL ok, NSString *message))completion;
+
+/// 每次采样调一次：按当前模式算目标转速并写进 SMC；高温（≥96 °C）自动交还
+- (void)applySnapshot:(MGSnapshot *)snapshot;
+
+/// 状态（可用性 / 模式 / 出错）变化时回主线程通知界面
+@property (nonatomic, copy, nullable) void (^onStateChanged)(void);
+
+/// 最近一次执行层报错（给面板状态行用）；nil = 正常
+@property (nonatomic, readonly, nullable, copy) NSString *lastExecutorError;
 
 /// 除尘：短时间把风扇拉到上限再恢复原模式（3–30 秒，默认 10 秒）。
 /// 执行层不可用时只记事件、只走 dry-run，返回 YES 表示「已排程」，不代表真的转了。

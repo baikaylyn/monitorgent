@@ -80,6 +80,18 @@ NSString *MGPageTitle(MGPage page);
 /// count（0/1）/ name / score / watts / cpu / mins / bg / reason / today / logged
 @property (nonatomic, copy) NSDictionary<NSString *, id> *procWatchSummary;
 
+/// 「风扇」页调速卡：模式 0 系统自动 / 1 手动定速 / 2 温控曲线
+@property (nonatomic) NSInteger fanMode;
+@property (nonatomic) double fanManualPercent;
+/// 特权组件是否可用（装好且 ping 通才为 YES，此时页面解锁三档控制）
+@property (nonatomic) BOOL fanExecutorAvailable;
+@property (nonatomic) BOOL fanInstalling;
+@property (nonatomic, copy) NSString *fanControlNote;
+@property (nonatomic, copy, nullable) void (^onFanModeChanged)(NSInteger mode);
+@property (nonatomic, copy, nullable) void (^onFanManualPercentChanged)(double percent);
+@property (nonatomic, copy, nullable) void (^onFanInstallHelper)(void);
+@property (nonatomic, copy, nullable) void (^onFanHandback)(void);
+
 /// 面板顶部告警条：0 = 不显示；1 = 红（正在降频）；2 = 黄（后台异常进程）。
 /// 菜单栏右上角那个红/黄点就是它——点开面板第一眼要能读到「是什么问题」，点一下跳「历史」页。
 @property (nonatomic) NSInteger alertBadge;

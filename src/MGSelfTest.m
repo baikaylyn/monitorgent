@@ -613,6 +613,14 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         if (fixtureFans > 0) {
             panel.fanHistory = @[@2410, @2418, @2436, @2442, @2455, @2470, @2486, @2496];
         }
+        // 截图用：MG_FIXTURE_FAN_HELPER=1 假装调速组件已就绪，MG_FIXTURE_FAN_MODE=0|1|2
+        if (getenv("MG_FIXTURE_FAN_HELPER")) {
+            panel.fanExecutorAvailable = YES;
+            const char *modeEnv = getenv("MG_FIXTURE_FAN_MODE");
+            panel.fanMode = modeEnv ? atoi(modeEnv) : 0;
+            const char *pctEnv = getenv("MG_FIXTURE_FAN_PCT");
+            panel.fanManualPercent = pctEnv ? atof(pctEnv) : 50;
+        }
 
         // 截图用：MG_FIXTURE_HIDDEN="2" 可以把指定页藏起来（演示「台式机不要电池页」）
         const char *hideEnv = getenv("MG_FIXTURE_HIDDEN");

@@ -641,6 +641,17 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
             panel.historyPreviousSeries = MGFixturePreviousSeries();
             [panel setCompareEnabledForFixture:YES];
         }
+        // 截图用：MG_RENDER_ALERT="2:后台异常 · WorkGent · 持续 5 分钟 · 2.1 W" 摆出顶部告警条
+        const char *alertEnv = getenv("MG_RENDER_ALERT");
+        if (alertEnv && alertEnv[0]) {
+            NSString *raw = [NSString stringWithUTF8String:alertEnv];
+            NSRange colon = [raw rangeOfString:@":"];
+            if (colon.location != NSNotFound) {
+                panel.alertBadge = [[raw substringToIndex:colon.location] integerValue];
+                panel.alertText = [raw substringFromIndex:colon.location + 1];
+            }
+        }
+
         // 离屏核对「后台异常」命中态：MG_RENDER_PROCWATCH=WorkGent,82,3.4,120
         const char *pwEnv = getenv("MG_RENDER_PROCWATCH");
         if (!pwEnv) {

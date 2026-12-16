@@ -173,6 +173,18 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
     [self setNeedsDisplay:YES];
 }
 
+- (void)setAlertBadge:(NSInteger)alertBadge {
+    if (_alertBadge == alertBadge) return;
+    _alertBadge = alertBadge;
+    [self setNeedsDisplay:YES];
+}
+- (void)setAlertText:(NSString *)alertText {
+    NSString *t = [alertText copy] ?: @"";
+    if ([_alertText isEqualToString:t]) return;
+    _alertText = t;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)setPowerHistory:(NSArray<NSNumber *> *)v     { _powerHistory = [v copy];      [self setNeedsDisplay:YES]; }
 - (void)setTempHistory:(NSArray<NSNumber *> *)v      { _tempHistory = [v copy];       [self setNeedsDisplay:YES]; }
 - (void)setMemoryHistory:(NSArray<NSNumber *> *)v    { _memoryHistory = [v copy];     [self setNeedsDisplay:YES]; }
@@ -709,6 +721,23 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+
+    // 告警条：点一下跳到「历史」页看这件事的详情
+    if (_alertBadge > 0 && !NSIsEmptyRect(_alertRect) && NSPointInRect(p, _alertRect)) {
+        BOOL hasHistory = [[self orderedVisiblePages] containsObject:@(MGPageHistory)];
+        MGPage target = hasHistory ? MGPageHistory : MGPageOverview;
+        if (_page != target) {
+            _page = target;
+            [_cardRects removeAllObjects];
+            _hoverCardKey = nil;
+            _hoverDetailT = 0;
+            [self setNeedsDisplay:YES];
+            if (self.onHistoryRangeChanged) self.onHistoryRangeChanged(_historyRange);
+            if (self.onLayoutChanged) self.onLayoutChanged();
+        }
+        return;
+    }
+
     for (NSNumber *n in [self orderedVisiblePages]) {
         int i = n.intValue;
         if (NSPointInRect(p, _tabRects[i]) && _page != (MGPage)i) {
@@ -828,6 +857,38 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
                        NSFontWeightMedium, NSTextAlignmentRight, NO);
         }
         y += iconSize + 9;
+    }
+
+    // ================= 顶部告警条 =================
+    // 菜单栏右上角的红/黄点在面板里必须能读懂：一行说清「什么问题、谁的问题」，点一下跳历史页。
+    _alertRect = NSZeroRect;
+    if (_alertBadge > 0 && _alertText.length > 0) {
+        const CGFloat bh = 26;
+        NSRect r = NSMakeRect(x0, y, cw, bh);
+        if (draw) {
+            NSColor *tint = (_alertBadge == 1) ? MGAccentDanger() : MGAccentWarm();
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8];
+            [[tint colorWithAlphaComponent:0.14] setFill];
+            [bp fill];
+            [[tint colorWithAlphaComponent:0.38] setStroke];
+            bp.lineWidth = 1;
+            [bp stroke];
+
+            // 左侧圆点 + 问题描述（过长截断，不换行）
+            const CGFloat dot = 6;
+            NSRect dotRect = NSMakeRect(x0 + 10, y + (bh - dot) / 2.0, dot, dot);
+            [[NSBezierPath bezierPathWithOvalInRect:dotRect] fill]; // 占位，下面用 tint 覆盖
+            [[tint colorWithAlphaComponent:1.0] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:dotRect] fill];
+
+            CGFloat tailW = MGTextWidth(@"查看 ›", 9.5, NSFontWeightSemibold, NO) + 12;
+            MGDrawText(_alertText, NSMakeRect(x0 + 10 + dot + 7, y + 7, cw - 24 - dot - 7 - tailW, 14),
+                       10, primary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            MGDrawText(@"查看 ›", NSMakeRect(x0 + cw - tailW - 4, y + 7, tailW, 14), 9.5,
+                       tint, NSFontWeightSemibold, NSTextAlignmentRight, NO);
+        }
+        _alertRect = r;
+        y += bh + kMGGap;
     }
 
     // ================= 页签 =================

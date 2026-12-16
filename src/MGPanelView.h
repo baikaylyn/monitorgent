@@ -80,6 +80,11 @@ NSString *MGPageTitle(MGPage page);
 /// count（0/1）/ name / score / watts / cpu / mins / bg / reason / today / logged
 @property (nonatomic, copy) NSDictionary<NSString *, id> *procWatchSummary;
 
+/// 面板顶部告警条：0 = 不显示；1 = 红（正在降频）；2 = 黄（后台异常进程）。
+/// 菜单栏右上角那个红/黄点就是它——点开面板第一眼要能读到「是什么问题」，点一下跳「历史」页。
+@property (nonatomic) NSInteger alertBadge;
+@property (nonatomic, copy) NSString *alertText;
+
 /// 「历史」页长期档案：tempMax(7 天每日最高温) / health(30 天电池健康度) / cycle / rawMax
 @property (nonatomic, copy) NSDictionary<NSString *, id> *historyDailyBoard;
 

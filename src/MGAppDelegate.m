@@ -560,6 +560,26 @@ static const CGFloat kMGStatusIconSize = 16;
     return 0;
 }
 
+/// 菜单栏红/黄点的一句话解释：菜单悬停提示与面板顶部告警条共用，两边说法必须一致
+- (NSString *)badgeExplanationForBadge:(int)badge {
+    if (badge == 1) {
+        MGThrottleState *th = _lastThrottle;
+        NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:@"正在降频"];
+        if (th && th.reason.length) [parts addObject:th.reason];
+        return [parts componentsJoinedByString:@" · "];
+    }
+    if (badge == 2) {
+        NSDictionary *pw = _procWatch.summary;
+        if ([pw[@"count"] integerValue] != 1) return @"后台异常";
+        NSString *nm = pw[@"name"] ?: @"某个进程";
+        double mins = [pw[@"mins"] doubleValue];
+        double watts = [pw[@"watts"] doubleValue];
+        return [NSString stringWithFormat:@"后台异常 · %@ · 持续 %.0f 分钟 · %.1f W",
+                nm, MAX(0.0, mins), watts];
+    }
+    return nil;
+}
+
 - (void)samplerDidUpdate:(MGSnapshot *)snapshot {
     _lastSnapshot = snapshot;
 
@@ -648,6 +668,11 @@ static const CGFloat kMGStatusIconSize = 16;
 
     _panelView.snapshot = snapshot;
     _panelView.procWatchSummary = _procWatch.summary;
+    {
+        int b = [self statusBadge];
+        _panelView.alertBadge = b;
+        _panelView.alertText = [self badgeExplanationForBadge:b] ?: @"";
+    }
     _panelView.powerHistory = _powerHistory;
     _panelView.tempHistory = _tempHistory;
     _panelView.fanHistory = _fanHistory;
@@ -867,6 +892,13 @@ static const CGFloat kMGStatusIconSize = 16;
     }
     if (tempText.length) [desc addObject:[NSString stringWithFormat:@"温度 %@", tempText]];
     img.accessibilityDescription = [desc componentsJoinedByString:@"，"];
+    {
+        int b = [self statusBadge];
+        NSString *why = [self badgeExplanationForBadge:b];
+        _statusItem.button.toolTip = why
+            ? [NSString stringWithFormat:@"%@ —— 点开面板看详情", why]
+            : @"MonitorGent · 点击看详情，右键更多";
+    }
 
     _statusItem.button.image = img;
     _statusItem.button.attributedTitle = [[NSAttributedString alloc] initWithString:@""];
@@ -1016,6 +1048,16 @@ static const CGFloat kMGStatusIconSize = 16;
     menu.autoenablesItems = NO;
 
     [menu addItem:[self headerItem]];
+    {
+        int b = [self statusBadge];
+        NSString *why = [self badgeExplanationForBadge:b];
+        if (why.length) {
+            NSString *line = [NSString stringWithFormat:@"%@ %@", (b == 1 ? @"🔴" : @"🟡"), why];
+            NSMenuItem *warn = [[NSMenuItem alloc] initWithTitle:line action:nil keyEquivalent:@""];
+            warn.enabled = NO;
+            [menu addItem:warn];
+        }
+    }
 
     // 菜单栏显示内容
     NSMenuItem *displayRoot = [[NSMenuItem alloc] initWithTitle:@"菜单栏文字（左侧图标固定为内存压力胶囊）"

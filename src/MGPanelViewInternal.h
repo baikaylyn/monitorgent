@@ -52,6 +52,7 @@ NS_ASSUME_NONNULL_BEGIN
     CGFloat _heatCellW;             // 单根柱宽（含间距计算用）
     NSRect _clearRect;              // 页脚「清空历史」按钮
     NSRect _updateRect;             // 传感器页「检查更新」按钮
+    NSRect _alertRect;              // 顶部告警条（点一下跳历史页）
     NSRect _compareRect;            // 「对比上周」开关（仅 7 天档）
     BOOL _compareOn;
 

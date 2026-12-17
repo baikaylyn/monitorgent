@@ -18,7 +18,7 @@ typedef NS_ENUM(NSInteger, MGPage) {
     MGPageIO,             // 网络 / 磁盘
     MGPageSensors,        // 传感器分组统计 / 系统信息
     MGPageHistory,        // 历史回看 / 降频 / 告警
-    MGPageFan,            // 风扇（只有真装了风扇的机器才出现这一页）
+    MGPageFan,            // 风扇（所有机型都显示；无风扇机型页内提示无风扇）
     MGPageCount
 };
 

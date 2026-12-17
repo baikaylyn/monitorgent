@@ -36,12 +36,9 @@ NSString *MGPageTitle(MGPage page) {
 }
 
 NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
-    NSMutableArray *pages = [NSMutableArray array];
-    for (NSNumber *n in MGAllPages()) {
-        if (n.integerValue == MGPageFan && fanCount <= 0) continue;
-        [pages addObject:n];
-    }
-    return pages;
+    // 无论有没有风扇，「风扇」页都保留：无风扇机型在页内明确告知「本机无风扇」
+    (void)fanCount;
+    return MGAllPages();
 }
 
 @implementation MGPanelView

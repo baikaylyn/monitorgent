@@ -10,7 +10,7 @@
 //  · 「谁在拉高转速」单独一张卡：转速本身没有意义，有意义的是「它在为哪个热源加班」。
 //    这是本 App 跟纯风扇工具的区别——只监控、不讲故事的工具不会告诉你这一层。
 //  · 没装调速组件时摆一张说明卡，写明「只读，不写 SMC」；不做灰按钮假装能点。
-//  · 无风扇机型（FNum = 0）这一页根本不存在，由 MGDefaultPagesForFanCount() 挡掉。
+//  · 无风扇机型（FNum = 0）页签依然存在，页内展示「本机无风扇」说明卡，不显示任何转速/调速信息。
 //
 
 #import "MGPanelViewInternal.h"
@@ -131,13 +131,46 @@ static void MGDrawFanMini(NSRect box, CGFloat angleDeg) {
         }
     }
 
-    // ---------- 无风扇：这里理论上进不来（页签已挡），留一张兜底卡 ----------
+    // ---------- 无风扇：保留「风扇」页，明确告知本机无风扇，不画任何读数/调速 ----------
     if (fans.count <= 0) {
-        const CGFloat cardH = 72;
+        for (int i = 0; i < 3; i++) _fanModeRects[i] = NSZeroRect;
+        for (int i = 0; i < 4; i++) {
+            _fanQuickRects[i] = NSZeroRect;
+            _fanPresetRects[i] = NSZeroRect;
+        }
+        _fanSliderRect = NSZeroRect;
+        _fanCurvePlotRect = NSZeroRect;
+        _fanInstallRect = NSZeroRect;
+        _fanHandbackRect = NSZeroRect;
+        _fanSliderDragging = NO;
+        _fanDragPointIndex = -1;
+
+        const CGFloat cardH = 104;
         if (draw) {
             MGDrawCard(NSMakeRect(x0, y, cw, cardH));
-            MGDrawText(@"这台机器没有风扇", NSMakeRect(x0, y + 26, cw, 18), 11,
-                       secondary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
+            CGFloat cy = y + kMGCardPad;
+            MGDrawText(@"风扇", NSMakeRect(x0 + kMGCardPad, cy, innerW * 0.6, 14), 10.5,
+                       secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
+            NSString *badge = @"无风扇";
+            NSColor *bc = MGTertiary();
+            CGFloat bw = MGTextWidth(badge, 9.5, NSFontWeightMedium, NO) + 14;
+            NSRect br = NSMakeRect(x0 + cw - kMGCardPad - bw, cy + 1, bw, 14);
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:br xRadius:7 yRadius:7];
+            [[bc colorWithAlphaComponent:0.14] setFill];
+            [bp fill];
+            MGDrawText(badge, NSMakeRect(br.origin.x, br.origin.y + 1, bw, 12), 9.5, bc,
+                       NSFontWeightMedium, NSTextAlignmentCenter, NO);
+
+            cy += 28;
+            MGDrawText(@"本机无风扇", NSMakeRect(x0 + kMGCardPad, cy, innerW, 18), 13,
+                       primary, NSFontWeightSemibold, NSTextAlignmentLeft, NO);
+            cy += 24;
+            MGDrawText(@"这台 Mac 没有检测到物理风扇（如 MacBook Air）。",
+                       NSMakeRect(x0 + kMGCardPad, cy, innerW, 13), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            MGDrawText(@"因此这里没有转速、温度或调速信息。",
+                       NSMakeRect(x0 + kMGCardPad, cy + 15, innerW, 13), 9.5,
+                       tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
         }
         return y + cardH;
     }

@@ -266,7 +266,7 @@ int MGFanProbeCLI(int seconds) {
 
 #pragma mark - 页签可见性自检
 
-/// 无风扇机型（MacBook Air）必须看不到「风扇」页；有风扇才加进来。
+/// 无风扇 / 有风扇机型都保留「风扇」页：无风扇机型在页内提示「本机无风扇」。
 /// 页序不能因为加了新页而错位——用户的隐藏页设置是按 MGPage 值存的。
 BOOL MGRunPageVisibilitySelfTest(void) {
     BOOL ok = YES;
@@ -276,10 +276,10 @@ BOOL MGRunPageVisibilitySelfTest(void) {
     NSArray<NSNumber *> *oneFan = MGDefaultPagesForFanCount(1);
     BOOL hasFanInNoFan = [noFan containsObject:@(MGPageFan)];
     BOOL hasFanInOne = [oneFan containsObject:@(MGPageFan)];
-    if (hasFanInNoFan) { printf("  ✗ 无风扇机型不该有「风扇」页\n"); ok = NO; }
-    if (!hasFanInOne)  { printf("  ✗ 有风扇机型缺「风扇」页\n"); ok = NO; }
-    if (noFan.count != MGPageCount - 1) {
-        printf("  ✗ 无风扇页数 %lu，期望 %ld\n", (unsigned long)noFan.count, (long)(MGPageCount - 1));
+    if (!hasFanInNoFan) { printf("  ✗ 无风扇机型也该有「风扇」页（页内提示无风扇）\n"); ok = NO; }
+    if (!hasFanInOne)   { printf("  ✗ 有风扇机型缺「风扇」页\n"); ok = NO; }
+    if (noFan.count != MGPageCount) {
+        printf("  ✗ 无风扇页数 %lu，期望 %ld\n", (unsigned long)noFan.count, (long)(MGPageCount));
         ok = NO;
     }
     // 原有六页的相对顺序不能被新增页打乱（隐藏页是按索引持久化的）

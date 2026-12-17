@@ -10,6 +10,7 @@
 #import "MGUpdate.h"
 #import "MGFanControl.h"
 #import "MGAnomalyToast.h"
+#import "MGMenuPanel.h"
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
 #include <math.h>
@@ -68,6 +69,11 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     NSPopover *_popover;
     NSScrollView *_scrollView;
     MGPanelView *_panelView;
+    NSPanel *_menuPanel;
+    NSPanel *_menuFlyout;
+    NSInteger _menuFlyoutKind;
+    id _menuGlobalMonitor;
+    id _menuLocalMonitor;
 
     MGSampler *_sampler;
     MGSnapshot *_lastSnapshot;
@@ -112,6 +118,11 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(mgMenuAppResignedActive:)
+                                                 name:NSApplicationDidResignActiveNotification
+                                               object:nil];
 
     // 风扇：合盖 / 睡眠 / 关机前交还控制权（不管现在是不是手动模式，醒了都不抢）
     NSNotificationCenter *nc = [[NSWorkspace sharedWorkspace] notificationCenter];
@@ -290,6 +301,7 @@ static const CGFloat kMGStatusIconSize = 16;
         [self showMenu];
         return;
     }
+    if (_menuPanel.isVisible) [self closeMenuPanel];
     [self togglePopover];
 }
 
@@ -478,42 +490,8 @@ static const CGFloat kMGStatusIconSize = 16;
 
 - (void)setupUpdateChecker {
     MGUpdate *upd = [MGUpdate shared];
-    __weak typeof(self) weakSelf = self;
 
-    void (^sync)(void) = ^{
-        __strong typeof(weakSelf) self2 = weakSelf;
-        if (!self2) return;
-        self2->_panelView.updateTitle = upd.buttonTitle;
-        self2->_panelView.updateNote = upd.detailText;
-        self2->_panelView.updateHighlight =
-            upd.status == MGUpdateStatusAvailable || upd.status == MGUpdateStatusDownloading ||
-            upd.status == MGUpdateStatusInstalling || upd.status == MGUpdateStatusInstallFailed;
-        [self2->_panelView setNeedsDisplay:YES];
-    };
-    upd.onChange = sync;
-    sync();
-
-    _panelView.onCheckUpdate = ^{
-        __strong typeof(weakSelf) self2 = weakSelf;
-        MGUpdate *u = [MGUpdate shared];
-        switch (u.status) {
-            case MGUpdateStatusAvailable:
-                [self2 confirmAndUpdate:u];
-                break;
-            case MGUpdateStatusInstallFailed:
-                [u startUpdate];            // 失败直接再来一次，不再问
-                break;
-            case MGUpdateStatusChecking:
-            case MGUpdateStatusDownloading:
-            case MGUpdateStatusInstalling:
-                break;                      // 进行中，点了不理
-            default:
-                [u checkNow];
-                break;
-        }
-    };
-
-    // 启动后安静查一次：24 小时内查过就用缓存，不发请求
+    // 启动后安静查一次：24 小时内查过就用缓存，不发请求（结果展示在右键菜单的「检查更新」行）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [upd checkIfDue];
@@ -1137,322 +1115,576 @@ static const CGFloat kMGStatusIconSize = 16;
 #pragma mark - 右键菜单
 
 - (void)showMenu {
-    NSMenu *menu = [[NSMenu alloc] init];
-    menu.autoenablesItems = NO;
-
-    [menu addItem:[self headerItem]];
-    {
-        int b = [self statusBadge];
-        NSString *why = [self badgeExplanationForBadge:b];
-        if (why.length) {
-            NSString *line = [NSString stringWithFormat:@"%@ %@", (b == 1 ? @"🔴" : @"🟡"), why];
-            NSMenuItem *warn = [[NSMenuItem alloc] initWithTitle:line action:nil keyEquivalent:@""];
-            warn.enabled = NO;
-            [menu addItem:warn];
-        }
+    if (_menuPanel.isVisible) {
+        [self closeMenuPanel];
+        return;
     }
+    [self closeMenuPanel];
 
-    // 菜单栏显示内容
-    NSMenuItem *displayRoot = [[NSMenuItem alloc] initWithTitle:@"菜单栏文字（左侧图标固定为内存压力胶囊）"
-                                                         action:nil keyEquivalent:@""];
-    NSMenu *displayMenu = [[NSMenu alloc] init];
-    NSArray *modes = @[
+    NSPanel *panel = [self buildMainMenuPanel];
+    _menuPanel = panel;
+
+    NSStatusBarButton *button = _statusItem.button;
+    NSWindow *btnWin = button.window;
+    NSScreen *screen = btnWin.screen ?: NSScreen.mainScreen;
+    NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+    NSSize sz = panel.frame.size;
+    NSRect btn = btnWin ? btnWin.frame : NSMakeRect(NSMaxX(vis) - 40, 0, 24, 24);
+    CGFloat x = NSMidX(btn) - sz.width / 2.0;
+    x = MAX(NSMinX(vis) + 8, MIN(x, NSMaxX(vis) - sz.width - 8));
+    CGFloat yTop = NSMinY(btn) - 5;
+    CGFloat y = MAX(NSMinY(vis) + 8, yTop - sz.height);
+    [panel setFrameOrigin:NSMakePoint(x, y)];
+
+    [NSApp activateIgnoringOtherApps:YES];
+    [panel makeKeyAndOrderFront:nil];
+    [self installMenuPanelMonitors];
+}
+
+#pragma mark - 自绘右键面板
+
+- (NSMenuItem *)mgSynthItemWithTag:(NSInteger)tag represented:(id)rep {
+    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];
+    it.tag = tag;
+    it.representedObject = rep;
+    return it;
+}
+
+static NSArray<NSArray *> *MGMenuModes(void) {
+    return @[
         @[@"内存占用 %", @(MGStatusModeMemoryUsed)],
         @[@"内存压力 %", @(MGStatusModeMemoryPressure)],
         @[@"整机功率",   @(MGStatusModePower)],
         @[@"CPU 温度",   @(MGStatusModeTemp)],
         @[@"仅图标",     @(MGStatusModeIconOnly)],
-        @[@"系统电量 %（推荐·与系统设置一致）", @(MGStatusModeSystemCharge)],
-        @[@"硬件电量 %（电芯 raw 读数）",       @(MGStatusModeHardwareCharge)],
-        @[@"风扇转速（有风扇机型）",            @(MGStatusModeFanRPM)],
+        @[@"系统电量 %", @(MGStatusModeSystemCharge)],
+        @[@"硬件电量 %", @(MGStatusModeHardwareCharge)],
+        @[@"风扇转速",   @(MGStatusModeFanRPM)],
     ];
-    for (NSArray *pair in modes) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
-                                                     action:@selector(changeMode:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = [pair[1] integerValue];
-        item.state = (_mode == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        if (item.tag == MGStatusModeSystemCharge) {
-            item.toolTip = @"取系统报告的当前电量，与「系统设置 → 电池」显示一致。推荐。";
-        } else if (item.tag == MGStatusModeHardwareCharge) {
-            item.toolTip = @"取电芯 raw 容量比（AppleRawCurrentCapacity / AppleRawMaxCapacity），是硬件实测口径，可能与系统电量差 1–3 个百分点。";
-        } else if (item.tag == MGStatusModeFanRPM) {
-            item.toolTip = @"液柱高度 = 当前转速在 F0Mn–F0Mx 里的位置，颜色跟 CPU 温度走。没有风扇的机型（FNum = 0）这一项不可选。";
-            if (_lastSnapshot.fans.count <= 0) item.enabled = NO;
+}
+
+static NSArray<NSArray *> *MGMenuExtras(void) {
+    return @[
+        @[@"无",       @(MGStatusExtraNone)],
+        @[@"CPU 温度", @(MGStatusExtraCPUTemp)],
+        @[@"电池温度", @(MGStatusExtraBatteryTemp)],
+    ];
+}
+
+- (NSPanel *)mgMakeMenuPanelWithWidth:(CGFloat)w height:(CGFloat)h {
+    NSPanel *p = [[MGMenuPanel alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+    p.opaque = NO;                       // 窗口透明，卡片自己画实心
+    p.backgroundColor = [NSColor clearColor];
+    p.hasShadow = YES;
+    p.level = NSPopUpMenuWindowLevel;    // 盖过普通窗口与状态栏
+    p.hidesOnDeactivate = NO;
+    p.movableByWindowBackground = NO;
+    p.releasedWhenClosed = NO;
+    p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                           NSWindowCollectionBehaviorFullScreenAuxiliary |
+                           NSWindowCollectionBehaviorStationary;
+    p.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    MGMenuCardView *root = [[MGMenuCardView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    p.contentView = root;
+    return p;
+}
+
+- (NSString *)mgHeaderText {
+    MGSnapshot *s = _lastSnapshot;
+    if (!s) return @"正在采集…";
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    if (!isnan(s.power.wallW)) [parts addObject:[NSString stringWithFormat:@"%.1f W", s.power.wallW]];
+    MGTempStat ps = s.tempStats.group[0], es = s.tempStats.group[1];
+    double t = ps.count ? ps.avg : NAN;
+    if (es.count && (isnan(t) || es.avg > t)) t = es.avg;
+    if (!isnan(t)) [parts addObject:[NSString stringWithFormat:@"CPU %.0f°", t]];
+    if (s.memory.total) {
+        [parts addObject:[NSString stringWithFormat:@"内存 %.0f%%",
+                          (double)s.memory.used / (double)s.memory.total * 100.0]];
+    }
+    return parts.count ? [parts componentsJoinedByString:@"  ·  "] : @"MonitorGent";
+}
+
+- (MGMenuRowView *)mgAddRowTo:(NSView *)root y:(CGFloat *)yPtr
+                        width:(CGFloat)w height:(CGFloat)h
+                        title:(NSString *)title symbol:(NSString *)symbol detail:(NSString *)detail {
+    MGMenuRowView *row = [[MGMenuRowView alloc] initWithFrame:NSMakeRect(12, *yPtr, w - 24, h)];
+    row.title = title;
+    row.symbol = symbol;
+    row.detail = detail;
+    row.enabled = YES;
+    [root addSubview:row];
+    *yPtr += h;
+    return row;
+}
+
+- (void)mgAddSepTo:(NSView *)root y:(CGFloat *)yPtr width:(CGFloat)w height:(CGFloat)h {
+    [root addSubview:[[MGMenuSeparatorView alloc] initWithFrame:NSMakeRect(12, *yPtr, w - 24, h)]];
+    *yPtr += h;
+}
+
+/// 主面板：顶部状态行 + 打开面板 + 三个分组入口（子面板）+ 开机自启 / Finder / 退出
+- (NSPanel *)buildMainMenuPanel {
+    const CGFloat W = 276, pad = 12, inner = W - pad * 2;
+    const CGFloat headerH = 44, sepH = 15, rowH = 32, footerH = 22, topPad = 10, botPad = 8;
+    int fanCount = _lastSnapshot ? (int)_lastSnapshot.fans.count : 0;
+    NSInteger nRows = 1 + 1 + 3 + (fanCount > 0 ? 1 : 0) + 2 + 1;
+    NSInteger nSeps = 4;
+    CGFloat H = topPad + headerH + nSeps * sepH + nRows * rowH + footerH + botPad;
+    NSPanel *panel = [self mgMakeMenuPanelWithWidth:W height:H];
+    NSView *root = panel.contentView;
+    CGFloat y = topPad;
+    __weak typeof(self) weakSelf = self;
+
+    // 顶部状态行：呼吸圆点 + 读数 + 状态说明
+    MGMenuHeaderView *header = [[MGMenuHeaderView alloc] initWithFrame:NSMakeRect(pad, y, inner, headerH)];
+    header.text = [self mgHeaderText];
+    int badge = [self statusBadge];
+    NSString *why = [self badgeExplanationForBadge:badge];
+    header.subtitle = why.length ? why : @"内存压力正常 · 运行良好";
+    header.tone = badge == 1 ? 2 : (badge == 2 ? 1 : 0);
+    [root addSubview:header];
+    y += headerH;
+    [self mgAddSepTo:root y:&y width:W height:sepH];
+
+    MGMenuRowView *open = [self mgAddRowTo:root y:&y width:W height:rowH
+                                     title:@"打开面板" symbol:@"macwindow" detail:nil];
+    open.onActivate = ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s closeMenuPanel];
+        if (!s->_popover.isShown) [s togglePopover];
+    };
+
+    // ---- 检查更新（只谈版本，不暴露仓库信息；有新版本时右侧亮橙点）----
+    MGUpdate *upd = [MGUpdate shared];
+    NSString *updDetail = [NSString stringWithFormat:@"当前 v%@", upd.currentVersion];
+    BOOL updDot = NO;
+    switch (upd.status) {
+        case MGUpdateStatusChecking:      updDetail = @"检查中…"; break;
+        case MGUpdateStatusUpToDate:      updDetail = @"已是最新"; break;
+        case MGUpdateStatusAvailable:
+            updDetail = [NSString stringWithFormat:@"发现 v%@", upd.latestVersion ?: @"新版本"];
+            updDot = YES;
+            break;
+        case MGUpdateStatusFailed:        updDetail = @"检查失败 · 点此重试"; break;
+        case MGUpdateStatusDownloading:
+            updDetail = [NSString stringWithFormat:@"更新中 %.0f%%", upd.progress * 100]; break;
+        case MGUpdateStatusInstalling:    updDetail = @"正在安装…"; break;
+        case MGUpdateStatusInstallFailed: updDetail = @"安装失败 · 点此重试"; break;
+        default: break;
+    }
+    MGMenuRowView *updRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                       title:@"检查更新" symbol:@"arrow.down.circle" detail:updDetail];
+    updRow.accentDot = updDot;
+    updRow.onActivate = ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s closeMenuPanel];
+        MGUpdate *u = [MGUpdate shared];
+        switch (u.status) {
+            case MGUpdateStatusAvailable:
+                [s confirmAndUpdate:u];
+                break;
+            case MGUpdateStatusInstallFailed:
+                [u startUpdate];
+                break;
+            case MGUpdateStatusChecking:
+            case MGUpdateStatusDownloading:
+            case MGUpdateStatusInstalling:
+                break;
+            default:
+                [u checkNow];
+                break;
         }
-        [displayMenu addItem:item];
+    };
+    [self mgAddSepTo:root y:&y width:W height:sepH];
+
+    // ---- 菜单栏显示 ----
+    NSString *modeTitle = @"";
+    for (NSArray *pair in MGMenuModes()) {
+        if ([pair[1] integerValue] == _mode) { modeTitle = pair[0]; break; }
     }
-    displayRoot.submenu = displayMenu;
-    [menu addItem:displayRoot];
+    MGMenuRowView *menubarRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                           title:@"菜单栏显示" symbol:@"menubar.rectangle" detail:modeTitle];
+    menubarRow.hasSubmenu = YES;
+    __weak MGMenuRowView *wMenubarRow = menubarRow;
+    menubarRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:0 fromRow:wMenubarRow]; };
 
-    // 副读数：压力胶囊右侧的彩色温度计
-    NSMenuItem *extraRoot = [[NSMenuItem alloc] initWithTitle:@"副读数（压力胶囊右侧）"
-                                                        action:nil keyEquivalent:@""];
-    NSMenu *extraMenu = [[NSMenu alloc] init];
-    NSArray *extras = @[
-        @[@"无",         @(MGStatusExtraNone)],
-        @[@"CPU 温度",   @(MGStatusExtraCPUTemp)],
-        @[@"电池温度",   @(MGStatusExtraBatteryTemp)],
-    ];
-    for (NSArray *pair in extras) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
-                                                     action:@selector(changeExtra:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = [pair[1] integerValue];
-        item.state = (_extra == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        [extraMenu addItem:item];
+    // ---- 面板显示 ----
+    NSString *styleTitle = (_style == MGStyleSolid) ? @"实心" : @"玻璃";
+    NSString *panelDetail = [NSString stringWithFormat:@"%lu 页 · %@",
+                             (unsigned long)[self visiblePages].count, styleTitle];
+    MGMenuRowView *panelRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                         title:@"面板显示" symbol:@"rectangle.grid.1x2" detail:panelDetail];
+    panelRow.hasSubmenu = YES;
+    __weak MGMenuRowView *wPanelRow = panelRow;
+    panelRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:1 fromRow:wPanelRow]; };
+
+    // ---- 历史与告警 ----
+    NSString *alertState = _alerts.recordEnabled
+        ? (_alerts.notifyEnabled ? @"记录 · 通知" : @"仅记录")
+        : @"已静音";
+    MGMenuRowView *histRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                        title:@"历史与告警" symbol:@"clock.arrow.circlepath" detail:alertState];
+    histRow.hasSubmenu = YES;
+    __weak MGMenuRowView *wHistRow = histRow;
+    histRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:2 fromRow:wHistRow]; };
+
+    // ---- 风扇诊断（只有真装了风扇的机器才出现）----
+    if (fanCount > 0) {
+        NSString *fanDetail = [MGFanProbe shared].isRecording ? @"记录中" : @"只读";
+        MGMenuRowView *fanRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                           title:@"风扇诊断" symbol:@"fanblades" detail:fanDetail];
+        fanRow.hasSubmenu = YES;
+            __weak MGMenuRowView *wFanRow = fanRow;
+        fanRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:3 fromRow:wFanRow]; };
     }
-    extraRoot.submenu = extraMenu;
-    [menu addItem:extraRoot];
+    [self mgAddSepTo:root y:&y width:W height:sepH];
 
-    // 刷新间隔
-    NSMenuItem *intervalRoot = [[NSMenuItem alloc] initWithTitle:@"刷新间隔" action:nil keyEquivalent:@""];
-    NSMenu *intervalMenu = [[NSMenu alloc] init];
-    for (NSNumber *sec in @[@0.5, @1.0, @2.0, @5.0]) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%.1f 秒", sec.doubleValue]
-                                                     action:@selector(changeInterval:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.representedObject = sec;
-        item.state = (fabs(_interval - sec.doubleValue) < 0.01) ? NSControlStateValueOn : NSControlStateValueOff;
-        [intervalMenu addItem:item];
-    }
-    intervalRoot.submenu = intervalMenu;
-    [menu addItem:intervalRoot];
+    MGMenuRowView *autostart = [self mgAddRowTo:root y:&y width:W height:rowH
+                                          title:@"开机自启" symbol:@"power.circle" detail:nil];
+    autostart.showCheck = YES;
+    autostart.checked = [self autostartEnabled];
+    autostart.onActivate = ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s closeMenuPanel];
+        [s toggleAutostart:nil];
+    };
 
-    // 风扇诊断（只有真装了风扇的机器才出现）：给测试者导数据用，全部只读
-    if (_lastSnapshot && _lastSnapshot.fans.count > 0) {
-        NSMenuItem *fanRoot = [[NSMenuItem alloc] initWithTitle:@"风扇诊断" action:nil keyEquivalent:@""];
-        NSMenu *fanMenu = [[NSMenu alloc] init];
+    MGMenuRowView *reveal = [self mgAddRowTo:root y:&y width:W height:rowH
+                                       title:@"在 Finder 中显示" symbol:@"folder" detail:nil];
+    reveal.onActivate = ^{
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s closeMenuPanel];
+        [s revealInFinder:nil];
+    };
+    [self mgAddSepTo:root y:&y width:W height:sepH];
 
-        NSMenuItem *dump = [[NSMenuItem alloc] initWithTitle:@"导出诊断报告…"
-                                                      action:@selector(exportFanReport:)
-                                               keyEquivalent:@""];
-        dump.target = self;
-        dump.toolTip = @"把 FNum 与每台风扇的 Ac/Mn/Mx/Tg/Md 写成文本文件，放桌面。只读，不写 SMC。";
-        [fanMenu addItem:dump];
+    MGMenuRowView *quit = [self mgAddRowTo:root y:&y width:W height:rowH
+                                     title:@"退出 MonitorGent" symbol:@"power" detail:nil];
+    quit.destructive = YES;
+    quit.onActivate = ^{ [NSApp terminate:nil]; };
 
-        BOOL rec = [MGFanProbe shared].isRecording;
-        NSMenuItem *probe = [[NSMenuItem alloc] initWithTitle:(rec ? @"停止记录" : @"记录 5 分钟…")
-                                                       action:@selector(toggleFanProbe:)
-                                                keyEquivalent:@""];
-        probe.target = self;
-        probe.toolTip = @"按秒记录转速/温度/功耗成 CSV，跑几分钟发回来就能看出跟随关系。";
-        [fanMenu addItem:probe];
+    NSString *ver = [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"";
+    MGMenuSectionLabel *footer = [[MGMenuSectionLabel alloc] initWithFrame:NSMakeRect(pad, y, inner, footerH)];
+    footer.text = [NSString stringWithFormat:@"MonitorGent %@", ver];
+    footer.centered = YES;
+    [root addSubview:footer];
+    y += footerH;
 
-        NSMenuItem *openDir = [[NSMenuItem alloc] initWithTitle:@"打开记录目录"
-                                                         action:@selector(openFanProbeDirectory:)
-                                                  keyEquivalent:@""];
-        openDir.target = self;
-        [fanMenu addItem:openDir];
+    return panel;
+}
 
-        fanRoot.submenu = fanMenu;
-        [menu addItem:fanRoot];
-    }
+/// 子面板（右侧或左侧飞出）：分组选项全部平铺 + 分组小标题
+- (NSPanel *)buildSubmenuPanelForKind:(NSInteger)kind width:(CGFloat)W {
+    const CGFloat pad = 12, inner = W - pad * 2, rowH = 30, secH = 22, sepH = 13, topPad = 8, botPad = 8;
+    NSPanel *panel = [self mgMakeMenuPanelWithWidth:W height:900];
+    NSView *root = panel.contentView;
+    __block CGFloat y = topPad;
+    __weak typeof(self) weakSelf = self;
+    int fanCount = _lastSnapshot ? (int)_lastSnapshot.fans.count : 0;
 
-    // 显示的页面：台式机用不上电池，关掉之后页签会重新平分宽度
-    NSMenuItem *pagesRoot = [[NSMenuItem alloc] initWithTitle:@"显示的页面" action:nil keyEquivalent:@""];
-    NSMenu *pagesMenu = [[NSMenu alloc] init];
-    NSUInteger visibleCount = [self visiblePages].count;
-    int fanCount = _lastSnapshot ? _lastSnapshot.fans.count : 0;
-    for (NSNumber *n in MGDefaultPagesForFanCount(fanCount)) {
-        MGPage pg = (MGPage)n.integerValue;
-        BOOL on = ![self hiddenPagesContains:pg];
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:MGPageTitle(pg)
-                                                     action:@selector(togglePage:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = pg;
-        item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
-        // 只剩一页时不允许再关（关了面板就空了）
-        item.enabled = on ? (visibleCount > 1) : YES;
-        if (pg == MGPageBattery) {
-            item.toolTip = @"台式机（Mac mini / Studio / Pro）没有电池，可以把这页关掉。";
+    void (^addSep)(void) = ^{
+        [root addSubview:[[MGMenuSeparatorView alloc] initWithFrame:NSMakeRect(pad, y, inner, sepH)]];
+        y += sepH;
+    };
+    void (^addSection)(NSString *) = ^(NSString *t) {
+        MGMenuSectionLabel *l = [[MGMenuSectionLabel alloc] initWithFrame:NSMakeRect(pad, y, inner, secH)];
+        l.text = t;
+        [root addSubview:l];
+        y += secH;
+    };
+    MGMenuRowView *(^addRow)(NSString *, NSString *, NSString *) =
+        ^MGMenuRowView *(NSString *title, NSString *sym, NSString *detail) {
+        MGMenuRowView *r = [[MGMenuRowView alloc] initWithFrame:NSMakeRect(pad, y, inner, rowH)];
+        r.title = title;
+        r.symbol = sym;
+        r.detail = detail;
+        r.enabled = YES;
+        [root addSubview:r];
+        y += rowH;
+        return r;
+    };
+
+    if (kind == 0) {
+        // 菜单栏显示
+        addSection(@"主读数");
+        for (NSArray *pair in MGMenuModes()) {
+            NSInteger tag = [pair[1] integerValue];
+            MGMenuRowView *r = addRow(pair[0], nil, nil);
+            r.showCheck = YES;
+            r.checked = ((NSInteger)_mode == tag);
+            if (tag == MGStatusModeFanRPM && fanCount <= 0) r.enabled = NO;
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeMode:[s mgSynthItemWithTag:tag represented:nil]];
+            };
         }
-        [pagesMenu addItem:item];
-    }
-    [pagesMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *resetPages = [[NSMenuItem alloc] initWithTitle:@"全部显示"
-                                                       action:@selector(showAllPages:)
-                                                keyEquivalent:@""];
-    resetPages.target = self;
-    [pagesMenu addItem:resetPages];
-    pagesRoot.submenu = pagesMenu;
-    [menu addItem:pagesRoot];
-
-    // 菜单栏标记：胶囊液柱 / 空心圆环（同一份压力数据，只换画法）
-    NSMenuItem *gaugeRoot = [[NSMenuItem alloc] initWithTitle:@"菜单栏标记" action:nil keyEquivalent:@""];
-    NSMenu *gaugeMenu = [[NSMenu alloc] init];
-    NSArray *gauges = @[
-        @[@"胶囊液柱（默认）", @(MGGaugeStylePill)],
-        @[@"空心圆环",         @(MGGaugeStyleRing)],
-    ];
-    for (NSArray *pair in gauges) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
-                                                     action:@selector(changeIconStyle:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = [pair[1] integerValue];
-        item.state = (_iconStyle == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        if (item.tag == MGGaugeStyleRing) {
-            item.toolTip = @"从 12 点顺时针扫过的进度弧，圆心留空；0% 时只剩一圈淡轨道。";
+        addSep();
+        addSection(@"副读数");
+        for (NSArray *pair in MGMenuExtras()) {
+            NSInteger tag = [pair[1] integerValue];
+            MGMenuRowView *r = addRow(pair[0], nil, nil);
+            r.showCheck = YES;
+            r.checked = ((NSInteger)_extra == tag);
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeExtra:[s mgSynthItemWithTag:tag represented:nil]];
+            };
         }
-        [gaugeMenu addItem:item];
+        addSep();
+        addSection(@"图标样式");
+        for (NSArray *pair in @[@[@"胶囊液柱", @(MGGaugeStylePill)], @[@"空心圆环", @(MGGaugeStyleRing)]]) {
+            NSInteger tag = [pair[1] integerValue];
+            MGMenuRowView *r = addRow(pair[0], nil, nil);
+            r.showCheck = YES;
+            r.checked = ((NSInteger)_iconStyle == tag);
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeIconStyle:[s mgSynthItemWithTag:tag represented:nil]];
+            };
+        }
+        addSep();
+        addSection(@"刷新间隔");
+        for (NSNumber *sec in @[@0.5, @1.0, @2.0, @5.0]) {
+            MGMenuRowView *r = addRow([NSString stringWithFormat:@"%.1f 秒", sec.doubleValue], nil, nil);
+            r.showCheck = YES;
+            r.checked = (fabs(_interval - sec.doubleValue) < 0.01);
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeInterval:[s mgSynthItemWithTag:0 represented:sec]];
+            };
+        }
+    } else if (kind == 1) {
+        // 面板显示
+        addSection(@"显示的页面");
+        NSUInteger visibleCount = [self visiblePages].count;
+        for (NSNumber *n in MGDefaultPagesForFanCount(fanCount)) {
+            MGPage pg = (MGPage)n.integerValue;
+            BOOL on = ![self hiddenPagesContains:pg];
+            MGMenuRowView *r = addRow(MGPageTitle(pg), nil, nil);
+            r.showCheck = YES;
+            r.checked = on;
+            r.enabled = on ? (visibleCount > 1) : YES;
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s togglePage:[s mgSynthItemWithTag:pg represented:nil]];
+            };
+        }
+        MGMenuRowView *all = addRow(@"全部显示", @"eye", nil);
+        all.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s showAllPages:nil];
+        };
+        addSep();
+        addSection(@"外观");
+        for (NSArray *pair in @[@[@"跟随系统", @(MGAppearanceSystem)],
+                                @[@"浅色", @(MGAppearanceLight)],
+                                @[@"深色", @(MGAppearanceDark)]]) {
+            NSInteger tag = [pair[1] integerValue];
+            MGMenuRowView *r = addRow(pair[0], nil, nil);
+            r.showCheck = YES;
+            r.checked = ((NSInteger)_appearance == tag);
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeAppearance:[s mgSynthItemWithTag:tag represented:nil]];
+            };
+        }
+        addSep();
+        addSection(@"面板材质");
+        for (NSArray *pair in @[@[@"玻璃（半透明）", @(MGStyleGlass)], @[@"实心（不透明）", @(MGStyleSolid)]]) {
+            NSInteger tag = [pair[1] integerValue];
+            MGMenuRowView *r = addRow(pair[0], nil, nil);
+            r.showCheck = YES;
+            r.checked = ((NSInteger)_style == tag);
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s closeMenuPanel];
+                [s changeStyle:[s mgSynthItemWithTag:tag represented:nil]];
+            };
+        }
+    } else if (kind == 2) {
+        // 历史与告警
+        MGMenuRowView *openHist = addRow(@"打开「历史」页", @"clock", nil);
+        openHist.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s openHistoryPage:nil];
+        };
+        addSep();
+        MGMenuRowView *rec = addRow(@"记录告警", nil, nil);
+        rec.showCheck = YES;
+        rec.checked = _alerts.recordEnabled;
+        rec.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s toggleAlertRecord:nil];
+        };
+        MGMenuRowView *noti = addRow(@"系统通知", nil, nil);
+        noti.showCheck = YES;
+        noti.checked = _alerts.notifyEnabled;
+        noti.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s toggleAlertNotify:nil];
+        };
+        MGMenuRowView *test = addRow(@"发送测试通知", @"bell.badge", nil);
+        test.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s sendTestNotification:nil];
+        };
+        MGMenuRowView *clear = addRow(@"清空告警记录", @"trash", nil);
+        clear.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s clearAlertEvents:nil];
+        };
+        addSep();
+        MGMenuRowView *folder = addRow(@"打开历史文件夹", @"folder", nil);
+        folder.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s openHistoryFolder:nil];
+        };
+        MGMenuRowView *csv = addRow(@"复制历史 CSV", @"doc.on.doc", nil);
+        csv.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s copyHistoryCSV:nil];
+        };
+    } else if (kind == 3) {
+        // 风扇诊断
+        BOOL recording = [MGFanProbe shared].isRecording;
+        MGMenuRowView *dump = addRow(@"导出诊断报告…", @"square.and.arrow.up", nil);
+        dump.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s exportFanReport:nil];
+        };
+        MGMenuRowView *probe = addRow(recording ? @"停止记录" : @"记录 5 分钟…",
+                                      @"record.circle", recording ? @"记录中" : nil);
+        probe.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s toggleFanProbe:nil];
+        };
+        MGMenuRowView *dir = addRow(@"打开记录目录", @"folder", nil);
+        dir.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s openFanProbeDirectory:nil];
+        };
     }
-    gaugeRoot.submenu = gaugeMenu;
-    [menu addItem:gaugeRoot];
 
-    // 外观
-    NSMenuItem *appearanceRoot = [[NSMenuItem alloc] initWithTitle:@"外观" action:nil keyEquivalent:@""];
-    NSMenu *appearanceMenu = [[NSMenu alloc] init];
-    NSArray *appearances = @[
-        @[@"跟随系统", @(MGAppearanceSystem)],
-        @[@"浅色",     @(MGAppearanceLight)],
-        @[@"深色",     @(MGAppearanceDark)],
-    ];
-    for (NSArray *pair in appearances) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
-                                                     action:@selector(changeAppearance:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = [pair[1] integerValue];
-        item.state = (_appearance == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        [appearanceMenu addItem:item];
+    CGFloat H = y + botPad;
+    [panel setFrame:NSMakeRect(0, 0, W, H) display:NO];
+    return panel;
+}
+
+- (void)toggleMenuFlyoutForKind:(NSInteger)kind fromRow:(MGMenuRowView *)row {
+    if (_menuFlyout && _menuFlyoutKind == kind) {
+        [self closeMenuFlyout];
+        return;
     }
-    appearanceRoot.submenu = appearanceMenu;
-    [menu addItem:appearanceRoot];
+    [self closeMenuFlyout];
+    if (!_menuPanel) return;
 
-    // 面板风格
-    NSMenuItem *styleRoot = [[NSMenuItem alloc] initWithTitle:@"面板风格" action:nil keyEquivalent:@""];
-    NSMenu *styleMenu = [[NSMenu alloc] init];
-    NSArray *styles = @[
-        @[@"玻璃（半透明）", @(MGStyleGlass)],
-        @[@"实心（不透明）", @(MGStyleSolid)],
-    ];
-    for (NSArray *pair in styles) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:pair[0]
-                                                     action:@selector(changeStyle:)
-                                              keyEquivalent:@""];
-        item.target = self;
-        item.tag = [pair[1] integerValue];
-        item.state = (_style == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        [styleMenu addItem:item];
+    const CGFloat W = 250;
+    NSPanel *flyout = [self buildSubmenuPanelForKind:kind width:W];
+    NSRect mainF = _menuPanel.frame;
+    NSRect rowInWin = [row convertRect:row.bounds toView:nil];
+    CGFloat rowTopY = mainF.origin.y + NSMaxY(rowInWin);
+    NSScreen *screen = _menuPanel.screen ?: NSScreen.mainScreen;
+    NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+    CGFloat fh = flyout.frame.size.height;
+    CGFloat x = NSMaxX(mainF) + 2;
+    if (x + W > NSMaxX(vis) - 6) x = NSMinX(mainF) - W - 2;
+    CGFloat y = rowTopY + 4 - fh;
+    y = MAX(NSMinY(vis) + 8, MIN(y, NSMaxY(vis) - fh - 8));
+    [flyout setFrameOrigin:NSMakePoint(x, y)];
+
+    _menuFlyout = flyout;
+    _menuFlyoutKind = kind;
+    row.active = YES;
+    [flyout orderFront:nil];
+}
+
+- (void)closeMenuFlyout {
+    if (_menuFlyout) {
+        [_menuFlyout orderOut:nil];
+        _menuFlyout = nil;
     }
-    styleRoot.submenu = styleMenu;
-    [menu addItem:styleRoot];
-
-    // 历史与告警
-    NSMenuItem *histRoot = [[NSMenuItem alloc] initWithTitle:@"历史与告警" action:nil keyEquivalent:@""];
-    NSMenu *histMenu = [[NSMenu alloc] init];
-
-    NSMenuItem *openHist = [[NSMenuItem alloc] initWithTitle:@"打开「历史」页"
-                                                      action:@selector(openHistoryPage:)
-                                               keyEquivalent:@""];
-    openHist.target = self;
-    [histMenu addItem:openHist];
-
-    [histMenu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *alertRecord = [[NSMenuItem alloc] initWithTitle:@"记录告警"
-                                                         action:@selector(toggleAlertRecord:)
-                                                  keyEquivalent:@""];
-    alertRecord.target = self;
-    alertRecord.state = _alerts.recordEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    alertRecord.toolTip = @"关掉后不再记录也不再弹通知，等于整体静音。";
-    [histMenu addItem:alertRecord];
-
-    NSMenuItem *alertNotify = [[NSMenuItem alloc] initWithTitle:@"系统通知"
-                                                         action:@selector(toggleAlertNotify:)
-                                                  keyEquivalent:@""];
-    alertNotify.target = self;
-    alertNotify.state = _alerts.notifyEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    alertNotify.toolTip = @"首次开启会请求通知权限；即使关掉，告警仍会记录在「历史」页。";
-    [histMenu addItem:alertNotify];
-
-    NSMenuItem *alertTest = [[NSMenuItem alloc] initWithTitle:@"发送测试通知"
-                                                       action:@selector(sendTestNotification:)
-                                                keyEquivalent:@""];
-    alertTest.target = self;
-    [histMenu addItem:alertTest];
-
-    NSMenuItem *alertClear = [[NSMenuItem alloc] initWithTitle:@"清空告警记录"
-                                                        action:@selector(clearAlertEvents:)
-                                                 keyEquivalent:@""];
-    alertClear.target = self;
-    [histMenu addItem:alertClear];
-
-    [histMenu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *openFolder = [[NSMenuItem alloc] initWithTitle:@"打开历史文件夹"
-                                                        action:@selector(openHistoryFolder:)
-                                                 keyEquivalent:@""];
-    openFolder.target = self;
-    openFolder.toolTip = @"history.db 所在目录，可以整个拷走或备份。";
-    [histMenu addItem:openFolder];
-
-    NSMenuItem *copyCsv = [[NSMenuItem alloc] initWithTitle:@"复制历史 CSV 到剪贴板"
-                                                     action:@selector(copyHistoryCSV:)
-                                              keyEquivalent:@""];
-    copyCsv.target = self;
-    copyCsv.toolTip = @"长表「时间,指标,数值」，直接粘进 Excel / Numbers 就能透视。";
-    [histMenu addItem:copyCsv];
-
-    histRoot.submenu = histMenu;
-    [menu addItem:histRoot];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *autostart = [[NSMenuItem alloc] initWithTitle:@"开机自启"
-                                                       action:@selector(toggleAutostart:)
-                                                keyEquivalent:@""];
-    autostart.target = self;
-    autostart.state = [self autostartEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:autostart];
-
-    NSMenuItem *reveal = [[NSMenuItem alloc] initWithTitle:@"在 Finder 中显示"
-                                                   action:@selector(revealInFinder:)
-                                            keyEquivalent:@""];
-    reveal.target = self;
-    [menu addItem:reveal];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"退出 MonitorGent"
-                                                 action:@selector(quit:)
-                                          keyEquivalent:@"q"];
-    quit.target = self;
-    [menu addItem:quit];
-
-    // 手动弹菜单：左键留给面板，只有右键/Control 才走这里
-    NSEvent *event = NSApp.currentEvent;
-    if (event) {
-        [NSMenu popUpContextMenu:menu withEvent:event forView:_statusItem.button];
-    } else {
-        [_statusItem popUpStatusItemMenu:menu];
+    _menuFlyoutKind = -1;
+    if (_menuPanel) {
+        for (NSView *v in _menuPanel.contentView.subviews) {
+            if ([v isKindOfClass:[MGMenuRowView class]]) ((MGMenuRowView *)v).active = NO;
+        }
     }
 }
 
-- (NSMenuItem *)headerItem {
-    MGSnapshot *s = _lastSnapshot;
-    NSString *subtitle = @"正在采集…";
-    if (s) {
-        NSMutableArray<NSString *> *parts = [NSMutableArray array];
-        if (!isnan(s.power.wallW)) [parts addObject:[NSString stringWithFormat:@"%.1f W", s.power.wallW]];
-        MGTempStat ps = s.tempStats.group[0], es = s.tempStats.group[1];
-        double t = ps.count ? ps.avg : NAN;
-        if (es.count && (isnan(t) || es.avg > t)) t = es.avg;
-        if (!isnan(t)) [parts addObject:[NSString stringWithFormat:@"CPU %.0f°", t]];
-        if (s.memory.total) {
-            [parts addObject:[NSString stringWithFormat:@"内存 %.0f%%",
-                              (double)s.memory.used / (double)s.memory.total * 100.0]];
-        }
-        if (parts.count) subtitle = [parts componentsJoinedByString:@"  ·  "];
+- (void)closeMenuPanel {
+    [self closeMenuFlyout];
+    if (_menuPanel) {
+        [_menuPanel orderOut:nil];
+        _menuPanel = nil;
     }
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:subtitle action:nil keyEquivalent:@""];
-    item.enabled = NO;
-    return item;
+    if (_menuGlobalMonitor) {
+        [NSEvent removeMonitor:_menuGlobalMonitor];
+        _menuGlobalMonitor = nil;
+    }
+    if (_menuLocalMonitor) {
+        [NSEvent removeMonitor:_menuLocalMonitor];
+        _menuLocalMonitor = nil;
+    }
+}
+
+- (void)installMenuPanelMonitors {
+    if (_menuGlobalMonitor) return;
+    __weak typeof(self) weakSelf = self;
+    _menuGlobalMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:
+        (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown)
+        handler:^(NSEvent *event) {
+            [weakSelf closeMenuPanel];
+        }];
+    _menuLocalMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown | NSEventMaskKeyDown)
+        handler:^NSEvent *(NSEvent *event) {
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return event;
+            if (event.type == NSEventTypeKeyDown) {
+                if (event.keyCode == 53) {          // Esc
+                    [s closeMenuPanel];
+                    return nil;
+                }
+                return event;
+            }
+            if (!s->_menuPanel.isVisible) return event;
+            NSPoint p = [NSEvent mouseLocation];
+            if (NSPointInRect(p, s->_menuPanel.frame)) return event;
+            if (s->_menuFlyout && NSPointInRect(p, s->_menuFlyout.frame)) return event;
+            NSWindow *w = s->_statusItem.button.window;
+            if (w && NSPointInRect(p, w.frame)) return event;
+            [s closeMenuPanel];
+            return event;
+        }];
+}
+
+- (void)mgMenuAppResignedActive:(NSNotification *)note {
+    [self closeMenuPanel];
 }
 
 #pragma mark - 睡眠 / 合盖前交还

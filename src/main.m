@@ -8,6 +8,7 @@
 #import "MGSampler.h"
 #import "MGSelfTest.h"
 #import "MGStatusIcon.h"
+#import "MGMenuPanel.h"
 #include <string.h>
 
 static MGAppDelegate *gDelegate = nil;
@@ -73,6 +74,10 @@ int main(int argc, const char *argv[]) {
                 BOOL ok = [png writeToFile:[NSString stringWithUTF8String:argv[i + 1]] atomically:YES];
                 printf("图标对照图: %s (%s)\n", argv[i + 1], ok ? "ok" : "fail");
                 return ok ? 0 : 1;
+            }
+            if (strcmp(argv[i], "--render-menu") == 0 && i + 1 < argc) {
+                int kind = (i + 2 < argc) ? atoi(argv[i + 2]) : 0;
+                return MGRenderMenuMockToPNG(argv[i + 1], kind);
             }
             if (strcmp(argv[i], "--render-status") == 0 && i + 1 < argc) {
                 // 模拟菜单栏组合：压力胶囊 压力数 ｜ 温度计 温度数（深/浅两行）

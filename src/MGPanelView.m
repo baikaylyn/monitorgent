@@ -57,9 +57,6 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
         _diskReadHistory = @[];
         _diskWriteHistory = @[];
         _refreshText = @"1.0s";
-        // 更新卡默认文案：离屏渲染（fixture）没有 AppDelegate，靠它保证金标稳定、且不写死版本号
-        _updateTitle = @"检查更新";
-        _updateNote = @"点一下检查是否有新版本";
         _fanMode = 0;
         _fanManualPercent = 50.0;
         _fanDragPointIndex = -1;
@@ -767,12 +764,6 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
             if (self.onLayoutChanged) self.onLayoutChanged();
             return;
         }
-    }
-
-    // 概览页「检查更新」按钮
-    if (_page == MGPageOverview && !NSIsEmptyRect(_updateRect) && NSPointInRect(p, _updateRect)) {
-        if (self.onCheckUpdate) self.onCheckUpdate();
-        return;
     }
 
     // 「历史」页的时间范围 chip

@@ -51,7 +51,6 @@ NS_ASSUME_NONNULL_BEGIN
     NSRect _heatBarsRect;           // 「近 7 天」七根柱子的总区域
     CGFloat _heatCellW;             // 单根柱宽（含间距计算用）
     NSRect _clearRect;              // 页脚「清空历史」按钮
-    NSRect _updateRect;             // 传感器页「检查更新」按钮
     NSRect _alertRect;              // 顶部告警条（点一下跳历史页）
     NSRect _fanModeRects[3];        // 风扇页调速档位（系统自动 / 手动定速 / 温控曲线）
     NSRect _fanSliderRect;          // 风扇页手动定速滑块

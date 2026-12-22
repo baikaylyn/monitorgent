@@ -1,3 +1,13 @@
+## 1.0.1 — 2026-12-22
+
+借鉴开源桌面更新方案（红果短剧所用 Electron `electron-updater` + `Squirrel.Mac` + 无 Developer ID 时的自替换分支，以及 Sparkle / Tauri Updater / Velopack 的清单签名与原子发布思路），把在线更新从「能查到」补强为「查到就一定下得下、校得准、装得上」：
+
+- **新增仓库更新清单 `updates/latest.json`**：记录 `version / tag / dmg / sha256 / size`，检查更新时与 GitHub Release 网页、REST API、jsDelivr tag 列表并行请求（清单本身走 raw / jsDelivr CDN / `gh-proxy.com` 三路），共 6 路来源；任一来源报有新版立即采信，报「已是最新」统一留 1.8 秒窗口等其它源确认，避免 CDN 缓存滞后误判。
+- **下载包完整性校验**：清单给出 SHA-256 时，DMG 下载完成后先算文件哈希；镜像返回 HTML、截断包或调包导致哈希不符时，自动删除当前包并切换下一条候选线路（直连 + 3 个镜像），不再直接安装失败。若检查阶段未拿到 SHA-256，点更新时先按 tag 向 CDN / raw 拉清单补齐，再开始下载。
+- **安装前二次校验**：挂载前再核对一次 SHA-256；`hdiutil verify`、包内版本、Bundle ID 继续严格匹配；新增 `CFBundleExecutable` 路径安全检查、可执行文件存在性检查、`lipo -archs` 架构兼容检查（Apple Silicon 接受 arm64 或 x86_64，Intel 只接受 x86_64）；当前应用若有真实 Developer ID 团队（TeamIdentifier），更新包必须为同一团队签名。
+- **验证**：`--selftest` 更新检查段新增清单解析、非法路径/非法 SHA 拒绝、SHA-256 计算、资产直链拼接等用例；`./verify.sh` 四段全绿；DMG `MonitorGent-1.0.1.dmg`（947,845 B，sha256 `21948baf75c18a8a30be8aea995e074314c08ad2ff358ed9ab93a4ac83783746`）。
+
+
 # Changelog
 
 ## 1.0.0 — 2026-12-22

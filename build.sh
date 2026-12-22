@@ -30,6 +30,7 @@ clang -fobjc-arc -O2 -Wall \
       -framework ServiceManagement \
       -framework CoreWLAN \
       -framework IOBluetooth \
+      -framework CoreBluetooth \
       -framework UserNotifications \
       -lsqlite3 \
       $MAIN_SRC \

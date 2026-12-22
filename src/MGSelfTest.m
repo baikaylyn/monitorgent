@@ -15,6 +15,8 @@
 #import "MGProcWatch.h"
 #import "MGAnomalyToast.h"
 #import "MGUpdate.h"
+#import "MGBluetooth.h"
+#import "MGBLEBattery.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -348,6 +350,9 @@ int MGBluetoothProbeCLI(void) {
     @autoreleasepool {
         MGBluetoothMonitor *bt = [MGBluetoothMonitor shared];
         [bt refreshNow];
+        [[MGBLEBatteryMonitor shared] start];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:4.0]];
+        [bt refreshNow];
         const char *sn = "未知";
         switch (bt.state) {
             case MGBluetoothStateNoController: sn = "无蓝牙控制器"; break;
@@ -392,11 +397,13 @@ int MGRenderPanelToPNG(const char *path, BOOL dark, NSInteger page) {
         MGSampler *sampler = [[MGSampler alloc] init];
         // 采 4 次：功率需要两帧差值，进程 CPU 占比需要两次全量扫描（每 3 个 tick 一次）
         [sampler sampleOnce];
-        [NSThread sleepForTimeInterval:1.05];
+        // 用 runloop 等待而不是 sleep，让 CoreBluetooth 的 BLE 电量回调能在渲染前到达
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.05]];
         [sampler sampleOnce];
-        [NSThread sleepForTimeInterval:0.45];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]];
         [sampler sampleOnce];
-        [NSThread sleepForTimeInterval:0.45];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]];
+        [[MGBluetoothMonitor shared] refreshNow];   // 把 BLE 回填写入蓝牙列表
         MGSnapshot *snap = [sampler sampleOnce];
 
         // 造最近 60 个点的趋势，让迷你曲线有形状可看

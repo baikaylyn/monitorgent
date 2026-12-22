@@ -6,6 +6,7 @@
 #import "MGBluetooth.h"
 #import <IOBluetooth/IOBluetooth.h>
 #import <objc/message.h>
+#import "MGBLEBattery.h"
 
 @implementation MGBluetoothDevice
 @end
@@ -44,6 +45,7 @@
 - (void)start {
     if (_started) { [self refreshNow]; return; }
     _started = YES;
+    [[MGBLEBatteryMonitor shared] start];
     [self refreshNow];
     __weak typeof(self) weakSelf = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) {
@@ -117,6 +119,8 @@ static void MGBTLog(NSString *fmt, ...) {
 
 - (void)refreshNow {
     @try {
+    MGBLEBatteryMonitor *ble = [MGBLEBatteryMonitor shared];
+    [ble refreshNow];
     IOBluetoothHostController *hc = [IOBluetoothHostController defaultController];
     MGBluetoothState st;
     if (!hc) {
@@ -150,6 +154,12 @@ static void MGBTLog(NSString *fmt, ...) {
         item.batteryCase = MGBTReadInt(d, @"batteryPercentCase");
         int single = MGBTReadInt(d, @"batteryPercentSingle");
         if (item.batteryCombined < 0 && single > 0) item.batteryCombined = single;
+        // 普通 BLE 外设（鼠标/键盘等）不走 IOBluetooth 的 batteryPercent*，
+        // 改由 CoreBluetooth 读取 GATT Battery Service(0x180F)/Level(0x2A19)
+        if (item.batteryCombined < 0 && item.batteryLeft < 0 && item.batteryRight < 0 && item.batteryCase < 0) {
+            int blePct = [ble batteryPercentForName:name];
+            if (blePct >= 0) item.batteryCombined = blePct;
+        }
         [connected addObject:item];
     }
     [connected sortUsingComparator:^NSComparisonResult(MGBluetoothDevice *a, MGBluetoothDevice *b) {

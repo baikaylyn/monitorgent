@@ -1,6 +1,13 @@
 # Changelog
 
-## 未发布
+## 0.26.10 — 2026-12-22
+
+- **修复普通 BLE 外设（鼠标/键盘/手柄等）在蓝牙卡里显示「电量 —」**：这类设备（如 QingLong 4.0 Ultra 8K、VXE R1SE+）的电量不走 `IOBluetoothDevice` 的 `batteryPercent*` 私有字段（那是 AirPods 类多电芯设备的通道），而是通过 GATT Battery Service `0x180F` / Battery Level `0x2A19` 上报。
+  - 新增 `MGBLEBattery.h/.m`：`MGBLEBatteryMonitor` 用 CoreBluetooth 找出系统已连接且带 `180F` 服务的外设，连接并读取 `2A19` 电量，按设备名回填蓝牙列表；60 秒重读一次，开启 notify 跟随变化；设备断开后清除旧值
+  - `Info.plist` 的蓝牙用途说明补充「含低功耗蓝牙设备的电池服务」，`build.sh` 增加 `-framework CoreBluetooth`
+  - `--bt-probe` 等待 BLE 回调后再输出；`--render-panel` 改为 runloop 等待并刷新蓝牙列表，离屏渲染也能看到 BLE 设备电量
+  - 实测：QingLong 4.0 Ultra 8K 显示 57%、VXE R1SE+ 显示 100%（与系统蓝牙面板一致）
+
 
 ## 0.26.9 — 2026-12-22
 

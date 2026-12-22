@@ -40,7 +40,13 @@ typedef NS_ENUM(NSInteger, MGBluetoothState) {
 @property (nonatomic, readonly) NSInteger pairedCount;
 @property (nonatomic, readonly) BOOL loaded;
 
-/// 已连接设备电量低（≤20%，回充到 >25% 或断开重连后重新布防）时回调；仅在主线程触发
+/// 低电量提醒开关与阈值（持久化在 NSUserDefaults）；阈值 1–99%，默认 20%
++ (BOOL)lowBatteryAlertsEnabled;
++ (int)lowBatteryThreshold;
++ (void)setLowBatteryAlertsEnabled:(BOOL)on;
++ (void)setLowBatteryThreshold:(int)pct;
+
+/// 已连接设备电量低（≤ 阈值，回充到超过阈值 +5% 或断开重连后重新布防）时回调；仅在主线程触发
 @property (nonatomic, copy, nullable) void (^onLowBatteryAlert)(MGBluetoothDevice *device,
                                                                NSString *detail, int pct);
 
@@ -52,6 +58,9 @@ typedef NS_ENUM(NSInteger, MGBluetoothState) {
 - (void)refreshNow;
 /// 立即重读已连接 BLE 外设电量并刷新设备列表（打开面板时调用）
 - (void)refreshNowForceBattery;
+
+/// 右键菜单改了提醒开关/阈值后调用：清空「本轮已提醒」并按新阈值立即重评当前设备
+- (void)reloadLowBatterySettings;
 
 @end
 

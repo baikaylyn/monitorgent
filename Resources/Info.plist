@@ -17,19 +17,19 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.2</string>
+	<string>1.0.3</string>
 	<key>CFBundleVersion</key>
-	<string>63</string>
+	<string>64</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>读取已连接蓝牙设备的名称与电量（含低功耗蓝牙设备的电池服务），仅在本机 I/O 面板显示；不会上传数据。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>本机硬件监测 · 只读采集，不改动任何系统设置</string>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>读取已连接蓝牙设备的名称与电量（含低功耗蓝牙设备的电池服务），仅在本机 I/O 面板显示；不会上传数据。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>读取当前 Wi-Fi 名称（SSID）以在面板显示网络信息；不会上传位置。</string>
 </dict>

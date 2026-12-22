@@ -11,7 +11,7 @@ static CBUUID *MGBLBatteryLevelUUID(void) { return [CBUUID UUIDWithString:@"2A19
 
 // 电池服务规范要求电量变化时发通知（已经订阅）；但不少外设通知不积极或只在连接/读取时给值。
 // 30 秒兜底重读一次：对 1 字节 GATT read 来说功耗可忽略，又不会像秒级轮询那样频繁唤醒外设。
-static const NSTimeInterval kMGBLReReadInterval = 30.0;
+static const NSTimeInterval kMGBLReReadInterval = 15.0;
 
 static NSString *MGBLNormalizeName(NSString *raw) {
     if (!raw.length) return @"";

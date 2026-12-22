@@ -93,6 +93,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     NSPanel *_menuPanel;
     NSPanel *_menuFlyout;
     NSInteger _menuFlyoutKind;
+    __weak MGMenuRowView *_btAlertSummaryRow;   // 右键主面板的「蓝牙电量提醒」行，改设置后就地更新摘要
     id _menuGlobalMonitor;
     id _menuLocalMonitor;
 
@@ -1290,6 +1291,8 @@ static const CGFloat kMGStatusIconSize = 16;
         return;
     }
     [self closeMenuPanel];
+    // 右键菜单打开时顺带强制重读一次蓝牙电量，保证随后的提醒/面板读数尽量新
+    [[MGBluetoothMonitor shared] refreshNowForceBattery];
 
     NSPanel *panel = [self buildMainMenuPanel];
     _menuPanel = panel;
@@ -1460,12 +1463,69 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     return [NSString stringWithFormat:@"%@ 等 %lu 项", names[0], (unsigned long)names.count];
 }
 
+/// 右键「蓝牙电量提醒」主行摘要
+- (NSString *)btAlertSummaryDetail {
+    if (![MGBluetoothMonitor lowBatteryAlertsEnabled]) return @"已关闭";
+    return [NSString stringWithFormat:@"≤ %d%%", [MGBluetoothMonitor lowBatteryThreshold]];
+}
+
+- (void)syncBTAlertSummary {
+    MGMenuRowView *row = _btAlertSummaryRow;
+    if (row) row.detail = [self btAlertSummaryDetail];
+}
+
+- (void)setBTAlertsEnabled:(BOOL)on {
+    [MGBluetoothMonitor setLowBatteryAlertsEnabled:on];
+    [[MGBluetoothMonitor shared] reloadLowBatterySettings];
+    [self syncBTAlertSummary];
+}
+
+- (void)setBTAlertThreshold:(int)pct {
+    [MGBluetoothMonitor setLowBatteryThreshold:pct];
+    [[MGBluetoothMonitor shared] reloadLowBatterySettings];
+    [self syncBTAlertSummary];
+}
+
+/// 自定义阈值：1–99 的整数，保存到 NSUserDefaults
+- (void)promptCustomBTThreshold {
+    [self closeMenuPanel];
+    [NSApp activateIgnoringOtherApps:YES];
+    int current = [MGBluetoothMonitor lowBatteryThreshold];
+    BOOL invalid = NO;
+    while (YES) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"自定义蓝牙低电量阈值";
+        alert.informativeText = invalid
+            ? @"请输入 1–99 之间的整数百分比。"
+            : [NSString stringWithFormat:@"设备电量 ≤ 设定值时会提醒充电（当前 %d%%）。", current];
+        [alert addButtonWithTitle:@"保存"];
+        [alert addButtonWithTitle:@"取消"];
+        alert.alertStyle = NSAlertStyleInformational;
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 96, 24)];
+        field.stringValue = [NSString stringWithFormat:@"%d", current];
+        field.alignment = NSTextAlignmentRight;
+        alert.accessoryView = field;
+        alert.window.initialFirstResponder = field;
+        if ([alert runModal] != NSAlertFirstButtonReturn) return;
+        NSString *raw = [field.stringValue stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+        BOOL digitsOnly = raw.length > 0 && [raw rangeOfCharacterFromSet:nonDigits].location == NSNotFound;
+        NSInteger v = raw.integerValue;
+        if (digitsOnly && v >= 1 && v <= 99) {
+            [self setBTAlertThreshold:(int)v];
+            return;
+        }
+        invalid = YES;
+    }
+}
+
 /// 主面板：顶部状态行 + 打开面板 + 三个分组入口（子面板）+ 开机自启 / Finder / 退出
 - (NSPanel *)buildMainMenuPanel {
     const CGFloat W = 276, pad = 12, inner = W - pad * 2;
     const CGFloat headerH = 44, sepH = 15, rowH = 32, footerH = 22, topPad = 10, botPad = 8;
     int fanCount = _lastSnapshot ? (int)_lastSnapshot.fans.count : 0;
-    NSInteger nRows = 1 + 1 + 4 + (fanCount > 0 ? 1 : 0) + 2 + 1;
+    NSInteger nRows = 1 + 1 + 5 + (fanCount > 0 ? 1 : 0) + 2 + 1;
     NSInteger nSeps = 4;
     CGFloat H = topPad + headerH + nSeps * sepH + nRows * rowH + footerH + botPad;
     NSPanel *panel = [self mgMakeMenuPanelWithWidth:W height:H];
@@ -1622,6 +1682,15 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     histRow.hasSubmenu = YES;
     __weak MGMenuRowView *wHistRow = histRow;
     histRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:2 fromRow:wHistRow]; };
+
+    // ---- 蓝牙电量提醒（开关 + 阈值 + 测试）
+    MGMenuRowView *btAlertRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                          title:@"蓝牙电量提醒" symbol:@"bell.badge"
+                                         detail:[self btAlertSummaryDetail]];
+    btAlertRow.hasSubmenu = YES;
+    _btAlertSummaryRow = btAlertRow;
+    __weak MGMenuRowView *wBTAlertRow = btAlertRow;
+    btAlertRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:5 fromRow:wBTAlertRow]; };
 
     // ---- 风扇诊断（只有真装了风扇的机器才出现）----
     if (fanCount > 0) {
@@ -1841,6 +1910,78 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
             __strong typeof(weakSelf) s = weakSelf; if (!s) return;
             [s closeMenuPanel];
             [s copyHistoryCSV:nil];
+        };
+    } else if (kind == 5) {
+        // 蓝牙电量提醒：开关 + 阈值预设 + 自定义 + 测试
+        BOOL enabled = [MGBluetoothMonitor lowBatteryAlertsEnabled];
+        int threshold = [MGBluetoothMonitor lowBatteryThreshold];
+        addSection(@"蓝牙低电量提醒");
+        MGMenuRowView *en = addRow(@"低电量提醒", @"bell.badge", enabled ? @"已开启" : @"已关闭");
+        en.showCheck = YES;
+        en.checked = enabled;
+        __weak MGMenuRowView *wEn = en;
+        en.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            MGMenuRowView *row = wEn;
+            BOOL now = ![MGBluetoothMonitor lowBatteryAlertsEnabled];
+            [s setBTAlertsEnabled:now];
+            row.checked = now;
+            row.detail = now ? @"已开启" : @"已关闭";
+        };
+
+        addSep();
+        addSection(@"提醒阈值（电量 ≤ 此值时）");
+        NSArray<NSNumber *> *presets = @[@10, @15, @20, @25, @30];
+        NSMutableArray<MGMenuRowView *> *presetRows = [NSMutableArray array];
+        __block __weak MGMenuRowView *wCustomRow = nil;
+        BOOL isPreset = NO;
+        for (NSNumber *p in presets) {
+            if (p.intValue == threshold) isPreset = YES;
+        }
+        for (NSNumber *p in presets) {
+            int pct = p.intValue;
+            MGMenuRowView *r = addRow([NSString stringWithFormat:@"%d%%", pct], nil,
+                                      pct == 20 ? @"默认" : nil);
+            r.showCheck = YES;
+            r.checked = (threshold == pct);
+            [presetRows addObject:r];
+            NSArray<MGMenuRowView *> *rowsSnapshot = [presetRows copy];
+            __weak NSArray<MGMenuRowView *> *wRows = rowsSnapshot;
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                [s setBTAlertThreshold:pct];
+                NSUInteger i = 0;
+                for (MGMenuRowView *row in wRows) {
+                    row.checked = (i < presets.count && [presets[i] intValue] == pct);
+                    i++;
+                }
+                MGMenuRowView *custom = wCustomRow;
+                if (custom) { custom.checked = NO; custom.detail = nil; }
+            };
+        }
+        MGMenuRowView *custom = addRow(@"自定义…", @"slider.horizontal.3",
+                                       isPreset ? nil : [NSString stringWithFormat:@"%d%%", threshold]);
+        custom.showCheck = YES;
+        custom.checked = !isPreset;
+        wCustomRow = custom;
+        custom.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s promptCustomBTThreshold];
+        };
+
+        addSep();
+        MGMenuRowView *test = addRow(@"发送测试提醒", @"paperplane", nil);
+        test.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            int pct = [MGBluetoothMonitor lowBatteryThreshold];
+            MGBluetoothDevice *demo = [[MGBluetoothDevice alloc] init];
+            demo.name = @"测试蓝牙设备";
+            demo.address = @"com.wilkins.monitorgent.test";
+            demo.batteryCombined = pct;
+            [s handleLowBatteryAlert:demo
+                              detail:[NSString stringWithFormat:@"电量仅剩 %d%%，请及时充电", pct]
+                                 pct:pct];
         };
     } else if (kind == 4) {
         // 菜单栏副读数：多选（最多 kMGMaxStatusExtras 项），点一下即时生效、面板不关

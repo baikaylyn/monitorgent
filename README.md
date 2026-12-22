@@ -8,7 +8,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
-  <img alt="version" src="https://img.shields.io/badge/version-0.26.7-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-0.26.8-blue">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-brightgreen">
 </p>
 
@@ -45,6 +45,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 **网络与 I/O**
 - Wi-Fi SSID、本机地址、公网 IP 与国家码徽章
 - 上下行实时速率、磁盘读写速率
+- 蓝牙：当前已连接设备识别（耳机 / 鼠标 / 键盘 / 音箱等图标与名称）与电量（单电量条或左/右/充电仓分项；设备未上报时显示「电量 —」）
 
 **传感器**
 - CPU-P / CPU-E / GPU / 电池 / SSD / 内存 / 无线温度，显示最低–最高–均值
@@ -119,7 +120,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 ## 下载
 
-到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.26.7.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
+到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-0.26.8.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
 
 ## 构建
 
@@ -133,7 +134,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --export /tmp/mg.csv      # 导出历史库为长表 CSV（--export-json 出 JSON）
 ```
 
-当前版本 **0.26.7（build 56）**，Bundle ID `com.wilkins.monitorgent`。
+当前版本 **0.26.8（build 57）**，Bundle ID `com.wilkins.monitorgent`。
 
 > 签名：默认使用 ad-hoc（`codesign -s -`）。想固定签名身份让自启与授权在重建后保留，
 > `export MONSIGN_ID="你的证书名"` 后再构建。

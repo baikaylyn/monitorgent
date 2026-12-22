@@ -151,6 +151,7 @@ typedef struct {
 
 - (instancetype)init {
     self = [super init];
+        [[MGBluetoothMonitor shared] start];
     if (self) {
         _interval = 1.0;
         _energyEnabled = YES;
@@ -353,6 +354,12 @@ typedef struct {
     // 挂载卷变化很少，10 秒刷一次即可（默认采样间隔 1 秒）
     if (!_cachedVolumes || _tick % 10 == 0) _cachedVolumes = [self readVolumes];
     snap.volumes = _cachedVolumes ?: @[];
+    {
+        MGBluetoothMonitor *bt = [MGBluetoothMonitor shared];
+        snap.bluetoothState = bt.state;
+        snap.bluetoothDevices = bt.devices;
+        snap.bluetoothPairedCount = bt.pairedCount;
+    }
 
     // 进程列表 3 秒刷一次即可，全量扫一遍开销不小
     _tick++;

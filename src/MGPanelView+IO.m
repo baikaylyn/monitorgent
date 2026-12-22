@@ -10,6 +10,41 @@
 
 @implementation MGPanelView (IO)
 
+static NSImage *MGIOSymbol(NSString *name, CGFloat pt, NSFontWeight weight, NSColor *color) {
+    if (!name.length) return nil;
+    NSImage *base = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if (!base) return nil;
+    NSImage *scaled = [base imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:pt weight:weight]];
+    if (!scaled) scaled = base;
+    NSSize sz = scaled.size;
+    return [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [scaled drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                 fraction:1.0 respectFlipped:YES hints:nil];
+        [color set];
+        NSRectFillUsingOperation(r, NSCompositingOperationSourceAtop);
+        return YES;
+    }];
+}
+
+static NSColor *MGBatteryTint(int pct) {
+    if (pct <= 20) return MGAccentDanger();
+    if (pct <= 40) return MGAccentWarm();
+    return MGAccentBatt();
+}
+
+static void MGDrawMiniBattery(NSRect r, int pct) {
+    NSBezierPath *shell = [NSBezierPath bezierPathWithRoundedRect:r xRadius:2.5 yRadius:2.5];
+    [[[NSColor whiteColor] colorWithAlphaComponent:0.24] setStroke];
+    shell.lineWidth = 1.0;
+    [shell stroke];
+    NSRect in = NSInsetRect(r, 2.0, 2.0);
+    double frac = MIN(100.0, MAX(0.0, (double)pct)) / 100.0;
+    in.size.width = MAX(1.0, in.size.width * frac);
+    [MGBatteryTint(pct) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:in xRadius:1.3 yRadius:1.3] fill];
+}
+
 - (CGFloat)layoutIOAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                     s:(MGSnapshot *)s draw:(BOOL)draw {
     NSColor *secondary = MGSecondary();
@@ -235,6 +270,132 @@
         }
 
         y = cardTop + cardH + kMGGap;
+    }
+
+    // ---------- 蓝牙（已连接设备 + 电量） ----------
+    {
+        MGBluetoothState bts = s ? s.bluetoothState : MGBluetoothStateUnknown;
+        NSArray<MGBluetoothDevice *> *btDevs = s.bluetoothDevices ?: @[];
+        if (bts != MGBluetoothStateUnknown) {
+            const NSUInteger maxRows = 5;
+            NSArray<MGBluetoothDevice *> *shown = btDevs.count > maxRows
+                ? [btDevs subarrayWithRange:NSMakeRange(0, maxRows)] : btDevs;
+            const CGFloat titleH = 18, btRowH = 36, emptyH = 30;
+            CGFloat bodyH = shown.count ? btRowH * (CGFloat)shown.count : emptyH;
+            CGFloat cardH = kMGCardPad + titleH + bodyH + kMGCardPad;
+
+            CGFloat cardTop = y;
+            if (draw) MGDrawCard(NSMakeRect(x0, cardTop, cw, cardH));
+            [self registerCard:@"io.bluetooth" rect:NSMakeRect(x0, cardTop, cw, cardH)
+                          tint:MGAccentPower()];
+            CGFloat cy = cardTop + kMGCardPad;
+
+            if (draw) {
+                MGDrawText(@"蓝牙", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
+                           NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                NSString *right = @"";
+                if (bts == MGBluetoothStateNoController) right = @"本机无蓝牙";
+                else if (bts == MGBluetoothStateOff) right = @"蓝牙已关闭";
+                else if (btDevs.count > 0) right = [NSString stringWithFormat:@"%lu 台已连接",
+                                                     (unsigned long)btDevs.count];
+                else if (s.bluetoothPairedCount > 0) right = [NSString stringWithFormat:@"已配对 %ld 台",
+                                                              (long)s.bluetoothPairedCount];
+                else right = @"未发现设备";
+                MGDrawText(right, NSMakeRect(x0 + cw - kMGCardPad - 150, cy, 150, 14), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+            }
+            cy += titleH;
+
+            if (!shown.count && draw) {
+                NSString *msg = @"未检测到蓝牙控制器";
+                if (bts == MGBluetoothStateOff) msg = @"蓝牙已关闭，打开后显示已连接设备";
+                else if (bts == MGBluetoothStateOn) {
+                    msg = s.bluetoothPairedCount > 0
+                        ? [NSString stringWithFormat:@"没有已连接的设备（已配对 %ld 台）",
+                           (long)s.bluetoothPairedCount]
+                        : @"没有已连接或已配对的蓝牙设备";
+                }
+                MGDrawText(msg, NSMakeRect(x0 + kMGCardPad, cy + 7, innerW, 14), 9.5,
+                           tertiary, NSFontWeightRegular, NSTextAlignmentCenter, NO);
+            }
+
+            for (NSUInteger i = 0; i < shown.count; i++) {
+                MGBluetoothDevice *d = shown[i];
+                CGFloat ry = cy + btRowH * (CGFloat)i;
+                if (!draw) continue;
+
+                NSColor *iconColor = MGAccentPower();
+                NSImage *sym = MGIOSymbol(d.symbol, 13.0, NSFontWeightMedium, iconColor);
+                if (sym) {
+                    NSSize is = sym.size;
+                    [sym drawInRect:NSMakeRect(x0 + kMGCardPad, ry + btRowH / 2 - is.height / 2,
+                                               is.width, is.height)
+                           fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                            fraction:1.0 respectFlipped:YES hints:nil];
+                }
+
+                // 电量：单值画「药丸条 + 百分比」；多电芯（左/右/仓）一行紧凑文字
+                NSMutableArray<NSString *> *parts = [NSMutableArray array];
+                int mainPct = -1;
+                int minPct = 101;
+                if (d.batteryLeft > 0) {
+                    [parts addObject:[NSString stringWithFormat:@"左%d", d.batteryLeft]];
+                    minPct = MIN(minPct, d.batteryLeft);
+                }
+                if (d.batteryRight > 0) {
+                    [parts addObject:[NSString stringWithFormat:@"右%d", d.batteryRight]];
+                    minPct = MIN(minPct, d.batteryRight);
+                }
+                if (d.batteryCase > 0) {
+                    [parts addObject:[NSString stringWithFormat:@"仓%d", d.batteryCase]];
+                    minPct = MIN(minPct, d.batteryCase);
+                }
+                if (!parts.count && d.batteryCombined > 0) {
+                    mainPct = d.batteryCombined;
+                    minPct = mainPct;
+                }
+
+                CGFloat nameRight = x0 + cw - kMGCardPad - 34;
+                if (parts.count >= 2) {
+                    NSString *txt = [parts componentsJoinedByString:@" "];
+                    CGFloat tw = 150;
+                    NSColor *bc = minPct <= 20 ? MGAccentDanger()
+                               : (minPct <= 40 ? MGAccentWarm() : MGAccentBatt());
+                    MGDrawText(txt, NSMakeRect(x0 + cw - kMGCardPad - tw, ry + 10, tw, 16), 9.5,
+                               bc, NSFontWeightMedium, NSTextAlignmentRight, YES);
+                    nameRight = x0 + cw - kMGCardPad - tw - 6;
+                } else if (mainPct > 0 || parts.count == 1) {
+                    NSString *pctText = nil;
+                    if (parts.count == 1) {
+                        pctText = parts[0];   // 例如「左90」
+                        minPct = MIN(minPct, 100);
+                    } else {
+                        pctText = [NSString stringWithFormat:@"%d%%", mainPct];
+                    }
+                    MGDrawText(pctText, NSMakeRect(x0 + cw - kMGCardPad - 44, ry + 10, 44, 16),
+                               9.5, mainPct > 0 ? MGBatteryTint(mainPct) : secondary,
+                               NSFontWeightMedium, NSTextAlignmentRight, YES);
+                    if (mainPct > 0) {
+                        MGDrawMiniBattery(NSMakeRect(x0 + cw - kMGCardPad - 44 - 30, ry + 12, 25, 11),
+                                          mainPct);
+                    }
+                    nameRight = x0 + cw - kMGCardPad - 44 - 30 - 8;
+                } else {
+                    MGDrawText(@"电量 —", NSMakeRect(x0 + cw - kMGCardPad - 60, ry + 10, 60, 16),
+                               9.0, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
+                    nameRight = x0 + cw - kMGCardPad - 60 - 8;
+                }
+
+                CGFloat nameX = x0 + kMGCardPad + 20;
+                MGDrawText(d.name, NSMakeRect(nameX, ry + 4, MAX(30, nameRight - nameX), 15),
+                           10.5, [NSColor labelColor], NSFontWeightMedium, NSTextAlignmentLeft, NO);
+                MGDrawText(d.kind.length ? d.kind : @"蓝牙设备",
+                           NSMakeRect(nameX, ry + 20, MAX(30, nameRight - nameX), 12),
+                           8.5, tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            }
+
+            y = cardTop + cardH + kMGGap;
+        }
     }
 
     return y;

@@ -344,6 +344,28 @@ int MGUpdateCheckCLI(void) {
     }
 }
 
+int MGBluetoothProbeCLI(void) {
+    @autoreleasepool {
+        MGBluetoothMonitor *bt = [MGBluetoothMonitor shared];
+        [bt refreshNow];
+        const char *sn = "未知";
+        switch (bt.state) {
+            case MGBluetoothStateNoController: sn = "无蓝牙控制器"; break;
+            case MGBluetoothStateOff: sn = "蓝牙已关闭"; break;
+            case MGBluetoothStateOn: sn = "蓝牙可用"; break;
+            default: break;
+        }
+        printf("蓝牙状态：%s · 已配对 %ld 台 · 已连接 %lu 台\n", sn,
+               (long)bt.pairedCount, (unsigned long)bt.devices.count);
+        for (MGBluetoothDevice *d in bt.devices) {
+            printf("  %s [%s] %s | L=%d R=%d 仓=%d 合并=%d\n",
+                   d.name.UTF8String, d.kind.UTF8String, d.address.UTF8String,
+                   d.batteryLeft, d.batteryRight, d.batteryCase, d.batteryCombined);
+        }
+        return 0;
+    }
+}
+
 int MGRenderToastToPNG(const char *path, BOOL dark) {
     @autoreleasepool {
         NSDictionary *summary = @{@"count": @1, @"name": @"MGHeatTest", @"score": @100,

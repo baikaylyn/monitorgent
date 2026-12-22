@@ -8,6 +8,7 @@
 
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import "MGBluetooth.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -223,6 +224,11 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 
 /// 挂载卷（系统盘 + 外置盘），每项含可用 / 总容量
 @property (nonatomic, copy) NSArray<MGVolumeInfo *> *volumes;
+
+/// 蓝牙：控制器状态与当前已连接设备（含电量，-1 = 设备未上报）
+@property (nonatomic) MGBluetoothState bluetoothState;
+@property (nonatomic, copy) NSArray<MGBluetoothDevice *> *bluetoothDevices;
+@property (nonatomic) NSInteger bluetoothPairedCount;
 
 /// 逐个 SMC 温度 key 的读数（面板「逐点温度」用，分组统计不丢）
 @property (nonatomic, copy) NSArray<MGTempReading *> *tempReadings;

@@ -29,6 +29,7 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--history-selftest") == 0) return MGMainHistorySelfTest();
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
             if (strcmp(argv[i], "--update-check") == 0) return MGUpdateCheckCLI();
+            if (strcmp(argv[i], "--bt-probe") == 0) return MGBluetoothProbeCLI();
             if (strcmp(argv[i], "--fan-probe") == 0) {
                 return MGFanProbeCLI((i + 1 < argc) ? atoi(argv[i + 1]) : 10);
             }

@@ -29,6 +29,7 @@ int MGRenderToastToPNG(const char *path, BOOL dark);
 
 /// 真连网络查一次最新版本（--update-check 用，只打印不给 UI）
 int MGUpdateCheckCLI(void);
+int MGBluetoothProbeCLI(void);
 
 /// 把温度计低/中/高/临界对照图渲染成 PNG
 int MGRenderTempIconsToPNG(const char *path);

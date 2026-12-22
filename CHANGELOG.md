@@ -1,6 +1,8 @@
 # Changelog
 
-## 未发布 — 更新器兼容性加固（面向 1.0.0）
+## 1.0.0 — 2026-12-22
+
+- **1.x 首个正式版**：整合 0.26.11 的蓝牙电量胶囊外观与低电量弹窗提醒，并完成自更新链路兼容性加固（面向其他客户电脑）。
 
 - **检查更新三路并行**：GitHub `/releases/latest` 网页跳转、GitHub REST API `/releases/latest`、jsDelivr tag 列表同时查询；权威源任一路成功即采信，jsDelivr 仅报「已是最新」时额外等 2 秒避免缓存滞后误判，报有新版则直接采信。预发布 tag 与 `latest` 等异常 tag 统一过滤；jsDelivr 结果保留原始 tag 写法（不强制补 `v`）。
 - **资产直链发现**：GitHub API / Release 页面 HTML 能拿到真实 `.dmg` 资产地址时优先使用；没有时再按 `MonitorGent-<version>.dmg` 发版约定拼接。
@@ -8,7 +10,7 @@
 - **安装前严格校验**：DMG 先 `hdiutil verify` 再挂载；校验包内 `CFBundleShortVersionString` 精确等于目标版本、`CFBundleIdentifier` 一致、`codesign --verify --deep --strict` 通过；AppTranslocation 或 App 所在目录不可写时提前失败并给出提示，不退出旧版。
 - **替换脚本加固**：等待旧进程 PID 退出（不再用 `pgrep -x` 误等其他实例）；路径全部 shell 单引号安全转义；替换失败恢复旧版并重新打开，写 `update/install.log`；成功后再拉起新版并清理临时文件。
 - **验证**：`--selftest` 更新检查段与 `./verify.sh` 四段全绿；真机端到端演练：临时副本 0.26.0 → 查 API 发现 v0.26.6 → 直连 GitHub 下载超时后自动切 gh-proxy 镜像 → 校验/替换/重启成功（`install.log` 记录 update start → update done，约 4 秒）。
-- **基准 fact**：当前 GitHub Releases 最新正式 Release 仍为 v0.26.6；v0.26.7~v0.26.10 只有 tag 没有 Release 与 DMG 资产，旧版客户端只能更到 v0.26.6。下个 1.0.0 发布必须通过 Release 上传资产 `MonitorGent-1.0.0.dmg`（不要只推 tag）。
+- **发版要求**：必须通过 GitHub Release 上传资产 `MonitorGent-1.0.0.dmg`（不能只推 tag），否则旧版客户端无法更新到 1.x；DMG sha256 `5020b6df879c10205ddbe01193b956fc5763a18380f76ddb154a8845817ed67f`。
 
 
 ## 0.26.11 — 2026-12-22

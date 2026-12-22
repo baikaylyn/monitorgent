@@ -1441,48 +1441,96 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
         if (!s->_popover.isShown) [s togglePopover];
     };
 
-    // ---- 检查更新（只谈版本，不暴露仓库信息；有新版本时右侧亮橙点）----
+    // ---- 检查更新（只谈版本，不暴露仓库信息）
+    // 点击后不关闭面板：原地显示 检查中… / 已是最新 / 发现 vX·点此更新 / 检查失败·点此重试，
+    // 靠 MGUpdate.onChange 实时刷新行内容；只有在「发现新版本/安装失败」需要真正执行更新时才收起面板。
     MGUpdate *upd = [MGUpdate shared];
-    NSString *updDetail = [NSString stringWithFormat:@"当前 v%@", upd.currentVersion];
-    BOOL updDot = NO;
-    switch (upd.status) {
-        case MGUpdateStatusChecking:      updDetail = @"检查中…"; break;
-        case MGUpdateStatusUpToDate:      updDetail = @"已是最新"; break;
-        case MGUpdateStatusAvailable:
-            updDetail = [NSString stringWithFormat:@"发现 v%@", upd.latestVersion ?: @"新版本"];
-            updDot = YES;
-            break;
-        case MGUpdateStatusFailed:        updDetail = @"检查失败 · 点此重试"; break;
-        case MGUpdateStatusDownloading:
-            updDetail = [NSString stringWithFormat:@"更新中 %.0f%%", upd.progress * 100]; break;
-        case MGUpdateStatusInstalling:    updDetail = @"正在安装…"; break;
-        case MGUpdateStatusInstallFailed: updDetail = @"安装失败 · 点此重试"; break;
-        default: break;
-    }
     MGMenuRowView *updRow = [self mgAddRowTo:root y:&y width:W height:rowH
-                                       title:@"检查更新" symbol:@"arrow.down.circle" detail:updDetail];
-    updRow.accentDot = updDot;
+                                       title:@"检查更新" symbol:@"arrow.down.circle" detail:nil];
+    __weak MGMenuRowView *wUpdRow = updRow;
+    void (^syncUpdateRow)(void) = ^{
+        MGMenuRowView *r = wUpdRow;
+        if (!r) return;
+        MGUpdate *u = [MGUpdate shared];
+        NSString *title = @"检查更新";
+        NSString *detail = nil;
+        NSInteger tone = 0;
+        BOOL dot = NO, enabled = YES;
+        switch (u.status) {
+            case MGUpdateStatusChecking:
+                detail = @"检查中…";
+                enabled = NO;
+                break;
+            case MGUpdateStatusUpToDate:
+                detail = @"已是最新";
+                tone = 1;
+                break;
+            case MGUpdateStatusAvailable:
+                title = [NSString stringWithFormat:@"更新到 v%@", u.latestVersion ?: @"新版本"];
+                detail = @"点此下载安装";
+                tone = 2;
+                dot = YES;
+                break;
+            case MGUpdateStatusFailed:
+                detail = @"检查失败 · 点此重试";
+                tone = 3;
+                break;
+            case MGUpdateStatusDownloading:
+                detail = [NSString stringWithFormat:@"下载中 %.0f%%", u.progress * 100];
+                enabled = NO;
+                break;
+            case MGUpdateStatusInstalling:
+                detail = @"正在安装…";
+                enabled = NO;
+                break;
+            case MGUpdateStatusInstallFailed:
+                detail = @"安装失败 · 点此重试";
+                tone = 3;
+                break;
+            case MGUpdateStatusIdle:
+            default:
+                detail = [NSString stringWithFormat:@"当前 v%@", u.currentVersion];
+                break;
+        }
+        r.title = title;
+        r.detail = detail;
+        r.detailTone = tone;
+        r.accentDot = dot;
+        r.enabled = enabled;
+    };
+    syncUpdateRow();
     updRow.onActivate = ^{
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
-        [s closeMenuPanel];
         MGUpdate *u = [MGUpdate shared];
         switch (u.status) {
             case MGUpdateStatusAvailable:
+                // 这时才需要收起面板并弹确认框，进入下载/安装流程
+                [s closeMenuPanel];
+                u.onChange = nil;
                 [s confirmAndUpdate:u];
                 break;
             case MGUpdateStatusInstallFailed:
+                [s closeMenuPanel];
+                u.onChange = nil;
                 [u startUpdate];
                 break;
             case MGUpdateStatusChecking:
             case MGUpdateStatusDownloading:
             case MGUpdateStatusInstalling:
                 break;
+            case MGUpdateStatusUpToDate:
+            case MGUpdateStatusFailed:
+            case MGUpdateStatusIdle:
             default:
+                // 留在面板里：先立刻变「检查中…」，结果出来由 onChange 原地刷新
                 [u checkNow];
+                syncUpdateRow();
                 break;
         }
     };
+    // MGUpdate 的 onChange 只有一个槽位；菜单重建时重绑到最新那一行（弱引用，面板关掉自动失效）
+    upd.onChange = syncUpdateRow;
     [self mgAddSepTo:root y:&y width:W height:sepH];
 
     // ---- 菜单栏显示 ----

@@ -97,6 +97,15 @@ static NSImage *MGSymbolImage(NSString *name, CGFloat pt, NSFontWeight weight, N
     [self setNeedsDisplay:YES];
 }
 
+// 自定义属性改完都要重绘；否则在面板打开期间原地刷新（例如检查更新结果）不会立刻反映到界面
+- (void)setTitle:(NSString *)title { if (_title != title) { _title = [title copy]; [self setNeedsDisplay:YES]; } }
+- (void)setSymbol:(NSString *)symbol { if (_symbol != symbol) { _symbol = [symbol copy]; [self setNeedsDisplay:YES]; } }
+- (void)setDetail:(NSString *)detail { if (_detail != detail) { _detail = [detail copy]; [self setNeedsDisplay:YES]; } }
+- (void)setDetailTone:(NSInteger)tone { if (_detailTone != tone) { _detailTone = tone; [self setNeedsDisplay:YES]; } }
+- (void)setEnabled:(BOOL)enabled { if (_enabled != enabled) { _enabled = enabled; [self setNeedsDisplay:YES]; } }
+- (void)setChecked:(BOOL)checked { if (_checked != checked) { _checked = checked; [self setNeedsDisplay:YES]; } }
+- (void)setAccentDot:(BOOL)accentDot { if (_accentDot != accentDot) { _accentDot = accentDot; [self setNeedsDisplay:YES]; } }
+
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (_tracking) [self removeTrackingArea:_tracking];
@@ -223,11 +232,19 @@ static NSImage *MGSymbolImage(NSString *name, CGFloat pt, NSFontWeight weight, N
     }
 
     if (self.detail.length) {
+        NSColor *dColor = [NSColor colorWithWhite:1.0 alpha:self.enabled ? 0.45 : 0.22];
+        if (self.enabled) {
+            switch (self.detailTone) {
+                case 1: dColor = [NSColor colorWithSRGBRed:0.30 green:0.85 blue:0.55 alpha:1.0]; break;
+                case 2: dColor = MGAccentOrange(); break;
+                case 3: dColor = MGAccentRed(); break;
+                default: break;
+            }
+        }
         NSDictionary *dAttrs = @{
             NSFontAttributeName:
                 [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightRegular],
-            NSForegroundColorAttributeName:
-                [NSColor colorWithWhite:1.0 alpha:self.enabled ? 0.45 : 0.22],
+            NSForegroundColorAttributeName: dColor,
         };
         NSSize ds = [self.detail sizeWithAttributes:dAttrs];
         [self.detail drawAtPoint:NSMakePoint(rightX - ds.width, NSMidY(b) - ds.height / 2)

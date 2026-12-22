@@ -10,6 +10,10 @@
 // 很容易被人先把额度用完（实测本机直接 403 rate limited）。
 // /releases/latest 是普通网页跳转，不受这个限制，落到 /releases/tag/vX 就能拿到版本号。
 static NSString *const kMGReleaseLatestURL = @"https://github.com/baikaylyn/monitorgent/releases/latest";
+// 国内网络直连 github.com 经常超时，用它兜底查最新 tag（jsDelivr 的 GitHub 数据接口，国内可直连）
+static NSString *const kMGJsdelivrVersionsURL = @"https://data.jsdelivr.com/v1/packages/gh/baikaylyn/monitorgent";
+// 更新包直连失败时再走一次镜像
+static NSString *const kMGDownloadMirrorPrefix = @"https://gh-proxy.com/";
 static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, url, at}
 
 @interface MGUpdate () <NSURLSessionDownloadDelegate, NSURLSessionDelegate>
@@ -25,6 +29,9 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
     NSURLSession *_session;
     NSURLSession *_dlSession;
     NSTimeInterval _lastProgressNotify;
+    NSUInteger _checkGen;            // 多次检查时只认最新一次的结果
+    BOOL _checkResolved;
+    BOOL _usedMirror;                // 当前下载是否已切到镜像
 }
 
 + (instancetype)shared {
@@ -196,6 +203,27 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
     return @{@"version": [self normalize:tag], @"url": url};
 }
 
+#pragma mark - 备用版本源（jsDelivr）
+
+/// jsDelivr 返回 {versions:[{version:"0.26.6"}, ...]}，取出最大的版本号
++ (nullable NSString *)latestVersionFromJsdelivrData:(NSData *)data {
+    if (!data.length) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
+    id arr = ((NSDictionary *)obj)[@"versions"];
+    if (![arr isKindOfClass:[NSArray class]]) return nil;
+    NSString *best = nil;
+    for (id item in (NSArray *)arr) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        id v = ((NSDictionary *)item)[@"version"];
+        if (![v isKindOfClass:[NSString class]]) continue;
+        NSString *norm = [self normalize:v];
+        if (!norm.length) continue;
+        if (!best || [self isVersion:norm newerThan:best]) best = norm;
+    }
+    return best;
+}
+
 #pragma mark - 检查
 
 - (void)checkIfDue {
@@ -212,43 +240,97 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ur
     _status = MGUpdateStatusChecking;
     [self notifyChange];
 
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
-                                [NSURL URLWithString:kMGReleaseLatestURL]];
-    req.timeoutInterval = 12;
-    [req setValue:@"text/html" forHTTPHeaderField:@"Accept"];
-    [req setValue:[NSString stringWithFormat:@"MonitorGent/%@", self.currentVersion]
-        forHTTPHeaderField:@"User-Agent"];
-
+    NSUInteger gen = ++_checkGen;
+    _checkResolved = NO;
     __weak typeof(self) weakSelf = self;
-    NSURLSessionDataTask *task = [_session dataTaskWithRequest:req
-        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+    __block NSURLSessionDataTask *ghTask = nil;
+    __block NSURLSessionDataTask *jdTask = nil;
+
+    // 两个源并行查：谁先返回有效版本号就用谁，另一个直接取消。
+    // GitHub 直连在国内经常超时；jsDelivr 走国内可访问的 CDN 数据接口兜底。
+    void (^resolve)(NSString *, NSString *, BOOL) = ^(NSString *version, NSString *tag, BOOL fromJsdelivr) {
         __strong typeof(weakSelf) self2 = weakSelf;
         if (!self2) return;
-
-        // 跟着跳转走到 /releases/tag/vX，版本号就是路径最后一段
-        NSString *version = nil;
-        NSURL *finalURL = resp.URL;
-        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
-        if (!err && code == 200) {
-            version = [MGUpdate versionFromReleasePath:finalURL.path];
-        }
-
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!version.length) {
-                self2->_status = MGUpdateStatusFailed;
-                [self2 notifyChange];
-                return;
-            }
-            self2->_latestVersion = version;
-            self2->_latestTag = finalURL.lastPathComponent ?: [@"v" stringByAppendingString:version];
-            self2->_downloadURL = finalURL.absoluteString;
-            self2->_status = [MGUpdate isVersion:version newerThan:self2.currentVersion]
+            if (gen != self2->_checkGen || self2->_checkResolved) return;
+            NSString *v = [MGUpdate normalize:version ?: @""];
+            if (!v.length) return;
+            self2->_checkResolved = YES;
+            [ghTask cancel];
+            [jdTask cancel];
+            self2->_latestVersion = v;
+            self2->_latestTag = tag.length ? tag : [@"v" stringByAppendingString:v];
+            NSURL *asset = [MGUpdate assetURLForTag:self2->_latestTag version:v];
+            // jsDelivr 只能读代码/标签，下载地址仍按发版约定拼（下载失败时还会自动切镜像）
+            self2->_downloadURL = asset.absoluteString ?: kMGReleaseLatestURL;
+            self2->_status = [MGUpdate isVersion:v newerThan:self2.currentVersion]
                 ? MGUpdateStatusAvailable : MGUpdateStatusUpToDate;
             [self2 saveCache];
             [self2 notifyChange];
         });
+    };
+    void (^failIfPending)(void) = ^{
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gen != self2->_checkGen || self2->_checkResolved) return;
+            self2->_checkResolved = YES;
+            [ghTask cancel];
+            [jdTask cancel];
+            self2->_status = MGUpdateStatusFailed;
+            [self2 notifyChange];
+        });
+    };
+
+    // 源 1：GitHub /releases/latest 跳转到 /releases/tag/vX
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
+                                [NSURL URLWithString:kMGReleaseLatestURL]];
+    req.timeoutInterval = 8;
+    [req setValue:@"text/html" forHTTPHeaderField:@"Accept"];
+    [req setValue:[NSString stringWithFormat:@"MonitorGent/%@", self.currentVersion]
+        forHTTPHeaderField:@"User-Agent"];
+    ghTask = [_session dataTaskWithRequest:req
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSURL *finalURL = resp.URL;
+        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        if (!err && code == 200) {
+            NSString *version = [MGUpdate versionFromReleasePath:finalURL.path];
+            if (version.length) {
+                resolve(version, finalURL.lastPathComponent, NO);
+                return;
+            }
+        }
+        // GitHub 失败不直接判死：等 jsDelivr 的结果；若 jsDelivr 也已失败才收尾
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gen != self2->_checkGen || self2->_checkResolved || !jdTask) return;
+            // jdTask 还在跑就让 jsDelivr 决定；它失败/超时会调 failIfPending
+        });
+        if (jdTask.state == NSURLSessionTaskStateCompleted) failIfPending();
     }];
-    [task resume];
+    [ghTask resume];
+
+    // 源 2：jsDelivr 的 GitHub 版本列表
+    NSMutableURLRequest *jdReq = [NSMutableURLRequest requestWithURL:
+                                  [NSURL URLWithString:kMGJsdelivrVersionsURL]];
+    jdReq.timeoutInterval = 10;
+    [jdReq setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    [jdReq setValue:[NSString stringWithFormat:@"MonitorGent/%@", self.currentVersion]
+     forHTTPHeaderField:@"User-Agent"];
+    jdTask = [_session dataTaskWithRequest:jdReq
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        if (!err && code == 200) {
+            NSString *v = [MGUpdate latestVersionFromJsdelivrData:data];
+            if (v.length) {
+                resolve(v, [@"v" stringByAppendingString:v], YES);
+                return;
+            }
+        }
+        failIfPending();
+    }];
+    [jdTask resume];
 }
 
 #pragma mark - 抓包与自更新
@@ -316,6 +398,7 @@ static NSString *MGSizeText(long long bytes) {
         return;
     }
 
+    _usedMirror = NO;
     _status = MGUpdateStatusDownloading;
     _progress = 0;
     _updateNote = @"正在连接…";
@@ -359,6 +442,7 @@ didFinishDownloadingToURL:(NSURL *)location {
     NSHTTPURLResponse *r = (NSHTTPURLResponse *)task.response;
     NSInteger code = [r isKindOfClass:[NSHTTPURLResponse class]] ? r.statusCode : 0;
     if (code != 200) {
+        if (!_usedMirror) { [self retryDownloadViaMirror]; return; }
         [self failWith:[NSString stringWithFormat:@"更新包没拿到（HTTP %ld）", (long)code]];
         return;
     }
@@ -379,7 +463,27 @@ didFinishDownloadingToURL:(NSURL *)location {
 didCompleteWithError:(NSError *)error {
     if (!error) return;
     if (_status != MGUpdateStatusDownloading) return;
+    if (!_usedMirror) { [self retryDownloadViaMirror]; return; }
     [self failWith:[NSString stringWithFormat:@"下载中断：%@", error.localizedDescription ?: @"网络错误"]];
+}
+
+/// 直连 GitHub 失败时切到镜像再下一次（只重试一次）
+- (void)retryDownloadViaMirror {
+    if (_usedMirror || !_latestVersion.length) return;
+    NSURL *asset = [MGUpdate assetURLForTag:_latestTag ?: [@"v" stringByAppendingString:_latestVersion]
+                                    version:_latestVersion];
+    if (!asset) return;
+    _usedMirror = YES;
+    _progress = 0;
+    _updateNote = @"直连不畅，切换备用线路…";
+    [self notifyChange];
+    NSURL *mirror = [NSURL URLWithString:[kMGDownloadMirrorPrefix stringByAppendingString:asset.absoluteString]];
+    if (!mirror) { [self failWith:@"下载线路不可用"]; return; }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:mirror];
+    req.timeoutInterval = 90;
+    [req setValue:[NSString stringWithFormat:@"MonitorGent/%@", self.currentVersion]
+        forHTTPHeaderField:@"User-Agent"];
+    [[_dlSession downloadTaskWithRequest:req] resume];
 }
 
 #pragma mark 解包 → 校验 → 替换

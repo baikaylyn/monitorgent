@@ -32,6 +32,7 @@ int MGRenderMenuMockToPNG(const char *path, int kind);
 @property (nonatomic, assign) BOOL checked;
 @property (nonatomic, assign) BOOL active;        // 对应子面板正展开：常亮
 @property (nonatomic, assign) BOOL accentDot;      // 右侧橙色圆点：有新版本可用
+@property (nonatomic, assign) NSInteger detailTone;    // detail 配色：0 灰 / 1 绿(成功) / 2 橙(有更新) / 3 红(失败)
 @property (nonatomic, copy) void (^onActivate)(void);
 /// 测试用：强制悬停态
 - (void)setHoveredForTest:(BOOL)hovered;

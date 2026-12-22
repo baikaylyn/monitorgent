@@ -1,5 +1,16 @@
 # Changelog
 
+## 未发布 — 更新器兼容性加固（面向 1.0.0）
+
+- **检查更新三路并行**：GitHub `/releases/latest` 网页跳转、GitHub REST API `/releases/latest`、jsDelivr tag 列表同时查询；权威源任一路成功即采信，jsDelivr 仅报「已是最新」时额外等 2 秒避免缓存滞后误判，报有新版则直接采信。预发布 tag 与 `latest` 等异常 tag 统一过滤；jsDelivr 结果保留原始 tag 写法（不强制补 `v`）。
+- **资产直链发现**：GitHub API / Release 页面 HTML 能拿到真实 `.dmg` 资产地址时优先使用；没有时再按 `MonitorGent-<version>.dmg` 发版约定拼接。
+- **下载多线路重试**：候选队列 = 资产直链 + 发版约定直链，各自直连失败后依次切 `gh-proxy.com` / `ghfast.top` / `ghproxy.net` 三个镜像，去重后逐个重试；下载请求 20 秒空闲超时、总资源超时 300 秒。
+- **安装前严格校验**：DMG 先 `hdiutil verify` 再挂载；校验包内 `CFBundleShortVersionString` 精确等于目标版本、`CFBundleIdentifier` 一致、`codesign --verify --deep --strict` 通过；AppTranslocation 或 App 所在目录不可写时提前失败并给出提示，不退出旧版。
+- **替换脚本加固**：等待旧进程 PID 退出（不再用 `pgrep -x` 误等其他实例）；路径全部 shell 单引号安全转义；替换失败恢复旧版并重新打开，写 `update/install.log`；成功后再拉起新版并清理临时文件。
+- **验证**：`--selftest` 更新检查段与 `./verify.sh` 四段全绿；真机端到端演练：临时副本 0.26.0 → 查 API 发现 v0.26.6 → 直连 GitHub 下载超时后自动切 gh-proxy 镜像 → 校验/替换/重启成功（`install.log` 记录 update start → update done，约 4 秒）。
+- **基准 fact**：当前 GitHub Releases 最新正式 Release 仍为 v0.26.6；v0.26.7~v0.26.10 只有 tag 没有 Release 与 DMG 资产，旧版客户端只能更到 v0.26.6。下个 1.0.0 发布必须通过 Release 上传资产 `MonitorGent-1.0.0.dmg`（不要只推 tag）。
+
+
 ## 0.26.11 — 2026-12-22
 
 - **蓝牙卡电量区外观重做**：图标改成圆角小徽章（低电量时徽章与文字转红）；单电量设备由「裸电池条 + 绿色百分比」改为柔和底色的电量胶囊（电池图标 + 百分比），多电芯设备（左/右/仓）拆成各自着色的小胶囊，未上报电量用淡灰胶囊占位，整列右对齐更统一。

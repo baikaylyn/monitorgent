@@ -156,7 +156,6 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
 
 - (void)setSnapshot:(MGSnapshot *)snapshot {
     _snapshot = snapshot;
-    _scrollPhase = 0;   // 新样本到达：趋势图重新从右往左滑
 
     if (snapshot && !isnan(snapshot.power.wallW)) {
         double v = snapshot.power.wallW;
@@ -274,9 +273,8 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
     // 诊断用：离屏渲染时可用 MG_RENDER_PULSE / MG_RENDER_SCROLL 固定相位，
     // 便于把「随脉冲变化」的像素与「随数据变化」的像素区分开。
     const char *dbgPulse = getenv("MG_RENDER_PULSE");
-    const char *dbgScroll = getenv("MG_RENDER_SCROLL");
     gMGPulse = dbgPulse ? atof(dbgPulse) : (_animating ? _pulse : 1.0);
-    gMGScrollPhase = dbgScroll ? atof(dbgScroll) : (_animating ? _scrollPhase : 1.0);
+    gMGScrollPhase = 1.0;   // 趋势图不再滚动（滚动会在玻璃面板上产生闪烁）
     [self layoutPanel:self.bounds snapshot:eased draw:YES];
     gMGRingSweep = 1.0;
     gMGScrollPhase = 1.0;
@@ -286,24 +284,30 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
 
 #pragma mark - 动效
 
-/// 指数缓动：每帧向目标靠拢 k，差值足够小时直接吸附，避免永远逼近
-static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target, double k) {
+/// 指数缓动：每帧向目标靠拢 k，差值足够小时直接吸附，避免永远逼近。
+/// 吸附阈值放宽到 0.4%（下限 0.02）：一个刷新周期内必定停稳，
+/// 不再每帧追着采样噪声微动（否则功率分流图会持续抖动、看着发晕）。
+static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target, double k,
+                       BOOL *moving) {
     if (isnan(target)) return target;
     NSNumber *cur = store[key];
     if (!cur) { store[key] = @(target); return target; }
     double v = cur.doubleValue;
     double next = v + (target - v) * k;
-    if (fabs(target - next) < 1e-3 * MAX(1.0, fabs(target)) * 0.01) next = target;
+    double eps = MAX(0.02, fabs(target) * 0.004);
+    if (fabs(target - next) < eps) next = target;
     store[key] = @(next);
+    if (next != target) *moving = YES;
     return next;
 }
 
-#define MG_EASE(field, expr) MGEaseTo(_eased, field, (expr), 0.22)
+#define MG_EASE(field, expr) MGEaseTo(_eased, field, (expr), 0.22, &_easeMoving)
 
 /// 把数值缓动后的副本交给绘制，避免每处 layout 都写一遍插值
 - (MGSnapshot *)easedSnapshot {
     MGSnapshot *src = _snapshot;
     if (!src || !_animating) return src;
+    _easeMoving = NO;
 
     MGSnapshot *d = [[MGSnapshot alloc] init];
     d.chipName = src.chipName;
@@ -419,6 +423,7 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
         _hoverCardKey = nil;
         _hoverDetailT = 0;
         [_eased removeAllObjects];   // 首帧直接对齐真实值，只做淡入不做数字滚动
+        _easeMoving = NO;
         [self startAnimDriver];
         if (hadHover && self.onLayoutChanged) self.onLayoutChanged();
     } else {
@@ -503,9 +508,7 @@ static NSInteger MGMaxFPS(void) {
 
     BOOL entering = (_reveal < 1 || _pageReveal < 1 || _heroT < 1 || fabs(_slideDir) > 0);
 
-    // 趋势图：一个刷新周期内从右滑到左，几乎全程都在动
-    CGFloat cycle = MAX(0.3, _refreshInterval);
-    if (_scrollPhase < 1) _scrollPhase = MIN(1, _scrollPhase + dt / cycle);
+    // 趋势图不再逐帧滚动（见 MGDrawSparklineScaled 注释）
 
     // 页签指示器：弹簧带一点过冲，切页更有手感
     if (_pillReady) {
@@ -562,13 +565,16 @@ static NSInteger MGMaxFPS(void) {
         }
     }
 
-    // 入场/切页/弹簧阶段跑 60fps；常驻的流光与滚动 30fps 足够，省一半重绘
-    if (!entering) {
-        _idleTick++;
-        if (_idleTick % 2) return;
-    } else {
-        _idleTick = 0;
+    // 数值缓动未收敛、或鼠标镜面高光还在跟随：继续出帧
+    if (_easeMoving) entering = YES;
+    if (_hasMouse &&
+        (fabs(_mousePoint.x - _specPoint.x) > 0.05 || fabs(_mousePoint.y - _specPoint.y) > 0.05)) {
+        entering = YES;
     }
+
+    // 没有动画时不空转重绘：只在新样本 / 悬停 / 切页 / 风扇页旋转时出帧
+    if (!entering) return;
+    _idleTick = 0;
     [self setNeedsDisplay:YES];
 }
 

@@ -66,7 +66,8 @@ NS_ASSUME_NONNULL_BEGIN
 
     // 连续动效
     CGFloat _fanAngle[kMGMaxFans];   // 风扇页：每台风扇累计转过的角度（度），按各自 RPM 推进
-    CGFloat _scrollPhase;      // 趋势图滚动
+    CGFloat _scrollPhase;      // 趋势图滚动（已停用，保留字段兼容）
+    BOOL _easeMoving;          // 本帧数值缓动尚未收敛：需要继续驱动重绘
     CGFloat _pillX, _pillV;    // 页签指示器弹簧
     BOOL _pillReady;
     CGFloat _heroPrev, _heroCur, _heroT;   // 主数值上下滑动

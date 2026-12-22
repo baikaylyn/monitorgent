@@ -41,12 +41,23 @@ typedef NS_ENUM(NSInteger, MGStatusMode) {
     MGStatusModeFanRPM,         // 风扇转速（无风扇机型不可选）
 };
 
-/// 压力胶囊右侧的副读数：图标固定是压力胶囊，这里决定温度/电池温度是否并排显示
+/// 压力胶囊右侧的副读数：分隔线后可跟温度计读数，也可跟任意纯文字读数
 typedef NS_ENUM(NSInteger, MGStatusExtra) {
-    MGStatusExtraNone = 0,        // 只有压力胶囊 + 原文字
-    MGStatusExtraCPUTemp = 1,     // 压力胶囊 + 彩色温度计 + CPU 温度
-    MGStatusExtraBatteryTemp = 2, // 压力胶囊 + 彩色温度计 + 电池温度（默认，用户重点关注）
+    MGStatusExtraNone = 0,            // 只有压力胶囊 + 主读数
+    MGStatusExtraCPUTemp = 1,         // 温度计 + CPU 温度
+    MGStatusExtraBatteryTemp = 2,     // 温度计 + 电池温度（默认，用户重点关注）
+    MGStatusExtraGPUTemp = 3,         // 温度计 + GPU 温度
+    MGStatusExtraMemoryTemp = 4,      // 温度计 + 内存温度
+    MGStatusExtraSSDTemp = 5,         // 温度计 + SSD 温度
+    MGStatusExtraPower = 6,           // 整机功率 W
+    MGStatusExtraFanRPM = 7,          // 风扇转速
+    MGStatusExtraMemoryUsed = 8,      // 内存占用 %
+    MGStatusExtraMemoryPressure = 9,  // 内存压力 %
+    MGStatusExtraLoad = 10,           // 系统负载（1 分钟）
+    MGStatusExtraNet = 11,            // 网络速率（较大的一侧）
 };
+
+static NSString *MGStatusExtraTitle(MGStatusExtra e);
 
 static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
 static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
@@ -870,19 +881,40 @@ static const CGFloat kMGStatusIconSize = 16;
         level = isnan(ft) ? 1 : (ft >= 80 ? 4 : (ft >= 62 ? 2 : 1));
     }
 
-    BOOL showThermo = (_extra == MGStatusExtraCPUTemp || _extra == MGStatusExtraBatteryTemp);
+    BOOL showThermo = NO;
     BOOL batteryTemp = (_extra == MGStatusExtraBatteryTemp);
 
     // 副读数要显示的温度值（NAN 表示拿不到）
     double extraTemp = NAN;
-    if (_extra == MGStatusExtraCPUTemp) {
-        MGTempStat p = s.tempStats.group[0], e = s.tempStats.group[1];
-        double t = p.count ? p.avg : s.temps.cpuP;
-        if (e.count && (isnan(t) || e.avg > t)) t = e.avg;
-        extraTemp = t;
-    } else if (_extra == MGStatusExtraBatteryTemp) {
-        extraTemp = s.battery.temperatureC;
-        if (isnan(extraTemp)) extraTemp = s.temps.battery;
+    switch (_extra) {
+        case MGStatusExtraCPUTemp: {
+            showThermo = YES;
+            MGTempStat p = s.tempStats.group[0], e = s.tempStats.group[1];
+            double t = p.count ? p.avg : s.temps.cpuP;
+            if (e.count && (isnan(t) || e.avg > t)) t = e.avg;
+            extraTemp = t;
+            break;
+        }
+        case MGStatusExtraBatteryTemp: {
+            showThermo = YES;
+            extraTemp = s.battery.temperatureC;
+            if (isnan(extraTemp)) extraTemp = s.temps.battery;
+            if (isnan(extraTemp) && s.tempStats.group[3].count) extraTemp = s.tempStats.group[3].avg;
+            break;
+        }
+        case MGStatusExtraGPUTemp:
+            showThermo = YES;
+            extraTemp = s.tempStats.group[2].count ? s.tempStats.group[2].avg : s.temps.gpu;
+            break;
+        case MGStatusExtraMemoryTemp:
+            showThermo = YES;
+            extraTemp = s.tempStats.group[5].count ? s.tempStats.group[5].avg : s.temps.memoryIO;
+            break;
+        case MGStatusExtraSSDTemp:
+            showThermo = YES;
+            extraTemp = s.tempStats.group[4].count ? s.tempStats.group[4].avg : s.temps.ssd;
+            break;
+        default: break;
     }
 
     CGFloat scale = _statusItem.button.window.backingScaleFactor;
@@ -941,17 +973,66 @@ static const CGFloat kMGStatusIconSize = 16;
         }
     }
 
-    // 第二段数字：温度计读数
+    // 第二段数字：温度计读数 或 纯文字副读数（二者互斥）
     NSString *tempText = nil;
+    NSString *extraText = nil;
     if (showThermo) {
         tempText = isnan(extraTemp) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", extraTemp];
+    } else {
+        switch (_extra) {
+            case MGStatusExtraPower:
+                extraText = isnan(s.power.wallW) ? @"—W"
+                          : [NSString stringWithFormat:@"%.1fW", s.power.wallW];
+                break;
+            case MGStatusExtraFanRPM: {
+                double r = s.fans.count > 0 ? s.fans.fan[0].actualRPM : NAN;
+                if (isnan(r)) extraText = @"—rpm";
+                else if (r >= 1000) extraText = [NSString stringWithFormat:@"%.1fk", r / 1000.0];
+                else extraText = [NSString stringWithFormat:@"%.0f", r];
+                break;
+            }
+            case MGStatusExtraMemoryUsed: {
+                double pct = s.memory.total ? (double)s.memory.used / (double)s.memory.total * 100.0 : 0;
+                extraText = [NSString stringWithFormat:@"%.0f%%", pct];
+                break;
+            }
+            case MGStatusExtraMemoryPressure: {
+                double pct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct * 100.0;
+                extraText = [NSString stringWithFormat:@"%.0f%%", pct];
+                break;
+            }
+            case MGStatusExtraLoad:
+                extraText = isnan(s.load1) ? @"—" : [NSString stringWithFormat:@"%.2f", s.load1];
+                break;
+            case MGStatusExtraNet: {
+                double d = s.net.downBps, u = s.net.upBps;
+                BOOL up = (!isnan(u) && (isnan(d) || u > d));
+                double v = up ? u : d;
+                if (isnan(v) || v < 0) {
+                    extraText = @"—";
+                } else {
+                    NSString *arrow = up ? @"↑" : @"↓";
+                    if (v >= 1024.0 * 1024.0 * 1024.0)
+                        extraText = [NSString stringWithFormat:@"%@%.1fG", arrow, v / (1024.0 * 1024.0 * 1024.0)];
+                    else if (v >= 1024.0 * 1024.0)
+                        extraText = [NSString stringWithFormat:@"%@%.1fM", arrow, v / (1024.0 * 1024.0)];
+                    else if (v >= 1024.0)
+                        extraText = [NSString stringWithFormat:@"%@%.0fK", arrow, v / 1024.0];
+                    else
+                        extraText = [NSString stringWithFormat:@"%@%.0fB", arrow, v];
+                }
+                break;
+            }
+            default: break;
+        }
     }
 
-    // 胶囊 胶囊数 ｜ 温度计 温度数 —— 全部画进一张图，状态项不再放文字
-    NSImage *img = MGStatusCompositeImage(ringFrac, level, ringText,
-                                          showThermo, extraTemp, batteryTemp, tempText,
-                                          kMGStatusIconSize, scale, menuDark,
-                                          [self statusBadge], _iconStyle);
+    // 胶囊 胶囊数 ｜ 温度计 温度数 / 纯文字副读数 —— 全部画进一张图，状态项不再放文字
+    NSImage *img = MGStatusCompositeImageExtra(ringFrac, level, ringText,
+                                               showThermo, extraTemp, batteryTemp, tempText,
+                                               extraText,
+                                               kMGStatusIconSize, scale, menuDark,
+                                               [self statusBadge], _iconStyle);
     NSMutableArray *desc = [NSMutableArray array];
     [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];
@@ -961,7 +1042,8 @@ static const CGFloat kMGStatusIconSize = 16;
                         : (_mode == MGStatusModeFanRPM) ? @"风扇转速" : nil;
         [desc addObject:label ? [NSString stringWithFormat:@"%@ %@", label, ringText] : ringText];
     }
-    if (tempText.length) [desc addObject:[NSString stringWithFormat:@"温度 %@", tempText]];
+    if (tempText.length) [desc addObject:[NSString stringWithFormat:@"%@ %@", MGStatusExtraTitle(_extra), tempText]];
+    else if (extraText.length) [desc addObject:[NSString stringWithFormat:@"%@ %@", MGStatusExtraTitle(_extra), extraText]];
     img.accessibilityDescription = [desc componentsJoinedByString:@"，"];
     {
         int b = [self statusBadge];
@@ -1163,12 +1245,65 @@ static NSArray<NSArray *> *MGMenuModes(void) {
     ];
 }
 
-static NSArray<NSArray *> *MGMenuExtras(void) {
+static NSString *MGStatusExtraTitle(MGStatusExtra e) {
+    switch (e) {
+        case MGStatusExtraCPUTemp: return @"CPU 温度";
+        case MGStatusExtraBatteryTemp: return @"电池温度";
+        case MGStatusExtraGPUTemp: return @"GPU 温度";
+        case MGStatusExtraMemoryTemp: return @"内存温度";
+        case MGStatusExtraSSDTemp: return @"SSD 温度";
+        case MGStatusExtraPower: return @"整机功率";
+        case MGStatusExtraFanRPM: return @"风扇转速";
+        case MGStatusExtraMemoryUsed: return @"内存占用 %";
+        case MGStatusExtraMemoryPressure: return @"内存压力 %";
+        case MGStatusExtraLoad: return @"系统负载";
+        case MGStatusExtraNet: return @"网络速率";
+        default: return @"无";
+    }
+}
+
+/// 副读数分组：@[组标题(空=无), @[ @[标题, tag], ... ]]
+static NSArray<NSArray *> *MGMenuExtraSections(void) {
     return @[
-        @[@"无",       @(MGStatusExtraNone)],
-        @[@"CPU 温度", @(MGStatusExtraCPUTemp)],
-        @[@"电池温度", @(MGStatusExtraBatteryTemp)],
+        @[@"", @[ @[@"无", @(MGStatusExtraNone)] ]],
+        @[@"温度", @[
+            @[@"CPU 温度", @(MGStatusExtraCPUTemp)],
+            @[@"电池温度", @(MGStatusExtraBatteryTemp)],
+            @[@"GPU 温度", @(MGStatusExtraGPUTemp)],
+            @[@"内存温度", @(MGStatusExtraMemoryTemp)],
+            @[@"SSD 温度", @(MGStatusExtraSSDTemp)],
+        ]],
+        @[@"性能与功耗", @[
+            @[@"整机功率", @(MGStatusExtraPower)],
+            @[@"风扇转速", @(MGStatusExtraFanRPM)],
+            @[@"系统负载", @(MGStatusExtraLoad)],
+        ]],
+        @[@"内存", @[
+            @[@"内存占用 %", @(MGStatusExtraMemoryUsed)],
+            @[@"内存压力 %", @(MGStatusExtraMemoryPressure)],
+        ]],
+        @[@"网络", @[ @[@"网络速率", @(MGStatusExtraNet)] ]],
     ];
+}
+
+/// 该副读数在本机是否有数据来源（无电池 / 无风扇 / 无对应温度传感器时置灰不可选）
+static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
+    if (e == MGStatusExtraNone) return YES;
+    if (!s) return YES;
+    switch (e) {
+        case MGStatusExtraBatteryTemp:
+            return s.battery.percent >= 0 || s.temps.battery != s.temps.battery || s.tempStats.group[3].count > 0;
+        case MGStatusExtraFanRPM:
+            return s.fans.count > 0;
+        case MGStatusExtraGPUTemp:
+            return !isnan(s.temps.gpu) || s.tempStats.group[2].count > 0;
+        case MGStatusExtraMemoryTemp:
+            return !isnan(s.temps.memoryIO) || s.tempStats.group[5].count > 0;
+        case MGStatusExtraSSDTemp:
+            return !isnan(s.temps.ssd) || s.tempStats.group[4].count > 0;
+        default:
+            return YES;
+    }
 }
 
 - (NSPanel *)mgMakeMenuPanelWithWidth:(CGFloat)w height:(CGFloat)h {
@@ -1231,7 +1366,7 @@ static NSArray<NSArray *> *MGMenuExtras(void) {
     const CGFloat W = 276, pad = 12, inner = W - pad * 2;
     const CGFloat headerH = 44, sepH = 15, rowH = 32, footerH = 22, topPad = 10, botPad = 8;
     int fanCount = _lastSnapshot ? (int)_lastSnapshot.fans.count : 0;
-    NSInteger nRows = 1 + 1 + 3 + (fanCount > 0 ? 1 : 0) + 2 + 1;
+    NSInteger nRows = 1 + 1 + 4 + (fanCount > 0 ? 1 : 0) + 2 + 1;
     NSInteger nSeps = 4;
     CGFloat H = topPad + headerH + nSeps * sepH + nRows * rowH + footerH + botPad;
     NSPanel *panel = [self mgMakeMenuPanelWithWidth:W height:H];
@@ -1309,10 +1444,17 @@ static NSArray<NSArray *> *MGMenuExtras(void) {
         if ([pair[1] integerValue] == _mode) { modeTitle = pair[0]; break; }
     }
     MGMenuRowView *menubarRow = [self mgAddRowTo:root y:&y width:W height:rowH
-                                           title:@"菜单栏显示" symbol:@"menubar.rectangle" detail:modeTitle];
+                                           title:@"菜单栏主读数" symbol:@"menubar.rectangle" detail:modeTitle];
     menubarRow.hasSubmenu = YES;
     __weak MGMenuRowView *wMenubarRow = menubarRow;
     menubarRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:0 fromRow:wMenubarRow]; };
+
+    // ---- 菜单栏副读数 ----
+    MGMenuRowView *extraRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                         title:@"菜单栏副读数" symbol:@"textformat" detail:MGStatusExtraTitle(_extra)];
+    extraRow.hasSubmenu = YES;
+    __weak MGMenuRowView *wExtraRow = extraRow;
+    extraRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:4 fromRow:wExtraRow]; };
 
     // ---- 面板显示 ----
     NSString *styleTitle = (_style == MGStyleSolid) ? @"实心" : @"玻璃";
@@ -1413,7 +1555,7 @@ static NSArray<NSArray *> *MGMenuExtras(void) {
     };
 
     if (kind == 0) {
-        // 菜单栏显示
+        // 菜单栏主读数 / 图标样式 / 刷新间隔
         addSection(@"主读数");
         for (NSArray *pair in MGMenuModes()) {
             NSInteger tag = [pair[1] integerValue];
@@ -1425,19 +1567,6 @@ static NSArray<NSArray *> *MGMenuExtras(void) {
                 __strong typeof(weakSelf) s = weakSelf; if (!s) return;
                 [s closeMenuPanel];
                 [s changeMode:[s mgSynthItemWithTag:tag represented:nil]];
-            };
-        }
-        addSep();
-        addSection(@"副读数");
-        for (NSArray *pair in MGMenuExtras()) {
-            NSInteger tag = [pair[1] integerValue];
-            MGMenuRowView *r = addRow(pair[0], nil, nil);
-            r.showCheck = YES;
-            r.checked = ((NSInteger)_extra == tag);
-            r.onActivate = ^{
-                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
-                [s closeMenuPanel];
-                [s changeExtra:[s mgSynthItemWithTag:tag represented:nil]];
             };
         }
         addSep();
@@ -1566,6 +1695,24 @@ static NSArray<NSArray *> *MGMenuExtras(void) {
             [s closeMenuPanel];
             [s copyHistoryCSV:nil];
         };
+    } else if (kind == 4) {
+        // 菜单栏副读数：分组平铺
+        for (NSArray *sec in MGMenuExtraSections()) {
+            NSString *secTitle = sec[0];
+            if (secTitle.length) addSection(secTitle);
+            for (NSArray *pair in sec[1]) {
+                NSInteger tag = [pair[1] integerValue];
+                MGMenuRowView *r = addRow(pair[0], nil, nil);
+                r.showCheck = YES;
+                r.checked = ((NSInteger)_extra == tag);
+                r.enabled = MGStatusExtraAvailable((MGStatusExtra)tag, _lastSnapshot);
+                r.onActivate = ^{
+                    __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                    [s closeMenuPanel];
+                    [s changeExtra:[s mgSynthItemWithTag:tag represented:nil]];
+                };
+            }
+        }
     } else if (kind == 3) {
         // 风扇诊断
         BOOL recording = [MGFanProbe shared].isRecording;

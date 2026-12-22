@@ -60,6 +60,15 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString * _
                                 CGFloat ringSize, CGFloat scale, BOOL dark,
                                 int badge, MGGaugeStyle gaugeStyle);
 
+/// 同上，但右侧副读数也可以是任意纯文字（整机功率 / 风扇转速 / 内存% / 负载 / 网络速率等）：
+/// showThermometer=NO 且 extraText 非空时，分隔线后只画文字，不画温度计
+NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSString * _Nullable ringText,
+                                     BOOL showThermometer, double tempC, BOOL batteryTemp,
+                                     NSString * _Nullable tempText,
+                                     NSString * _Nullable extraText,
+                                     CGFloat ringSize, CGFloat scale, BOOL dark,
+                                     int badge, MGGaugeStyle gaugeStyle);
+
 /// 温度计低/中/高对照图（自检用）
 NSImage *MGTempIconSheet(CGFloat cellH);
 

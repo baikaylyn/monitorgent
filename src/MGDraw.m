@@ -379,9 +379,9 @@ void MGDrawSparklineScaled(NSArray<NSNumber *> *values, NSRect rect, NSColor *co
                            double fixedMax) {
     if (rect.size.width < 10 || rect.size.height < 10) return;
 
-    // 整段曲线随相位左移：新样本从右边缘滑入，旧点向左推出，画面永远在动
-    CGFloat phase = MAX(0.0, MIN(1.0, gMGScrollPhase));
-    CGFloat shift = (1.0 - phase);   // 以「一个点距」为单位
+    // 2026-12-17：去掉逐帧横向滚动。原先面积渐变随相位每帧做亚像素平移，
+    // 在玻璃面板上会闪/发晕（用户 0.26.4 反馈），改为新样本到达时整段直接重绘。
+    const CGFloat shift = 0.0;
 
     for (int i = 1; i <= 2; i++) {
         CGFloat gy = NSMinY(rect) + rect.size.height * i / 3.0;

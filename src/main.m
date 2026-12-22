@@ -79,6 +79,46 @@ int main(int argc, const char *argv[]) {
                 int kind = (i + 2 < argc) ? atoi(argv[i + 2]) : 0;
                 return MGRenderMenuMockToPNG(argv[i + 1], kind);
             }
+            if (strcmp(argv[i], "--render-status-extras") == 0 && i + 1 < argc) {
+                // 副读数扩充后的对照表：温度计 / 功率 / 风扇 / 内存 / 负载 / 网络
+                struct { const char *ring; BOOL thermo; double temp; BOOL batt; const char *txt; } items[] = {
+                    {"54%", YES, 25.9, YES, "25.9°C"},
+                    {"54%", YES, 42.3, NO, "42.3°C"},
+                    {"54%", NO, NAN, NO, "18.4W"},
+                    {"54%", NO, NAN, NO, "1.2k"},
+                    {"54%", NO, NAN, NO, "69%"},
+                    {"54%", NO, NAN, NO, "1.42"},
+                    {"54%", NO, NAN, NO, "↓1.2M"},
+                };
+                int n = (int)(sizeof(items) / sizeof(items[0]));
+                CGFloat scale = 2.0, iconSize = 18, cellW = 170, cellH = 30;
+                NSImage *canvas = [[NSImage alloc] initWithSize:NSMakeSize(cellW * 2, cellH * n)];
+                [canvas lockFocus];
+                for (int r = 0; r < n; r++) {
+                    for (int d = 0; d < 2; d++) {
+                        BOOL dark = d == 0;
+                        CGFloat x0 = d * cellW, y0 = (n - 1 - r) * cellH;
+                        [[NSColor colorWithSRGBRed:(dark?0.11:0.93) green:(dark?0.11:0.93)
+                                             blue:(dark?0.12:0.94) alpha:1] setFill];
+                        NSRectFill(NSMakeRect(x0, y0, cellW, cellH));
+                        NSString *txt = [NSString stringWithUTF8String:items[r].txt];
+                        NSImage *ic = MGStatusCompositeImageExtra(0.54, 2,
+                                                                  [NSString stringWithUTF8String:items[r].ring],
+                                                                  items[r].thermo, items[r].temp,
+                                                                  items[r].batt,
+                                                                  items[r].thermo ? txt : nil,
+                                                                  items[r].thermo ? nil : txt,
+                                                                  iconSize, scale, dark, 0, MGGaugeStylePill);
+                        [ic drawInRect:NSMakeRect(x0 + 14, y0 + (cellH - iconSize) / 2, ic.size.width, iconSize)];
+                    }
+                }
+                [canvas unlockFocus];
+                NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[canvas TIFFRepresentation]];
+                NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                BOOL ok = [png writeToFile:[NSString stringWithUTF8String:argv[i + 1]] atomically:YES];
+                printf("副读数对照图: %s (%s)\n", argv[i + 1], ok ? "ok" : "fail");
+                return ok ? 0 : 1;
+            }
             if (strcmp(argv[i], "--render-status") == 0 && i + 1 < argc) {
                 // 模拟菜单栏组合：压力胶囊 压力数 ｜ 温度计 温度数（深/浅两行）
                 CGFloat scale = 2.0, iconSize = 18;

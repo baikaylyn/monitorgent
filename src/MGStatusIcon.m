@@ -352,7 +352,17 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ri
                                 BOOL showThermometer, double tempC, BOOL batteryTemp,
                                 NSString *tempText, CGFloat ringSize, CGFloat scale, BOOL dark,
                                 int badge, MGGaugeStyle gaugeStyle) {
-    // 菜单栏排布：压力胶囊 压力数 ｜ 温度计 温度数
+    return MGStatusCompositeImageExtra(ringFrac, pressureLevel, ringText,
+                                       showThermometer, tempC, batteryTemp, tempText, nil,
+                                       ringSize, scale, dark, badge, gaugeStyle);
+}
+
+NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSString *ringText,
+                                     BOOL showThermometer, double tempC, BOOL batteryTemp,
+                                     NSString *tempText, NSString *extraText,
+                                     CGFloat ringSize, CGFloat scale, BOOL dark,
+                                     int badge, MGGaugeStyle gaugeStyle) {
+    // 菜单栏排布：压力胶囊 压力数 ｜ 温度计 温度数 / 或 ｜ 纯文字副读数
     // 文字也画进位图里，是为了能精确控制"图标-数字-分隔线"的节奏；
     // NSStatusItem 只有一个 image + 一个 attributedTitle，做不到图标夹在文字中间。
     if (scale <= 0) scale = 2.0;
@@ -369,7 +379,8 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ri
     CGFloat ringTextW = MGStatusTextWidth(ringText, font);
     CGFloat thermoW = showThermometer ? ringSize * 0.70 : 0;
     CGFloat tempTextW = showThermometer ? MGStatusTextWidth(tempText, font) : 0;
-    BOOL hasSep = (ringTextW > 0 && showThermometer);
+    CGFloat extraW = (!showThermometer && extraText.length) ? MGStatusTextWidth(extraText, font) : 0;
+    BOOL hasSep = (ringTextW > 0 && (showThermometer || extraW > 0));
 
     CGFloat x = 0;
     CGFloat ringX = x;
@@ -379,7 +390,9 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ri
     CGFloat sepX = 0;
     if (hasSep) { x += gapTextSep; sepX = x; x += sepW + gapSepIcon; }
     CGFloat thermoX = x;
+    CGFloat extraX = x;
     if (showThermometer) { x += thermoW + gapIconText2 + tempTextW; }
+    else if (extraW > 0) { x += extraW; }
     CGFloat totalW = MAX(x, iconW);
 
     NSInteger pxW = (NSInteger)lround(totalW * scale);
@@ -454,6 +467,8 @@ NSImage *MGStatusCompositeImage(double ringFrac, int pressureLevel, NSString *ri
                           tempC, batteryTemp, dark);
         MGStatusDrawText(tempText, thermoX + thermoW + gapIconText2, h, tempTextW,
                          font, textColor);
+    } else if (extraW > 0) {
+        MGStatusDrawText(extraText, extraX, h, extraW, font, textColor);
     }
     [NSGraphicsContext restoreGraphicsState];
 

@@ -281,6 +281,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     btMon.onLowBatteryAlert = ^(MGBluetoothDevice *device, NSString *detail, int pct) {
         [weakSelfBT handleLowBatteryAlert:device detail:detail pct:pct];
     };
+    btMon.onDevicesChanged = ^{
+        [weakSelfBT bluetoothDevicesDidChange];
+    };
     [btMon start];
     _panelView.needsDisplay = YES;
 
@@ -550,6 +553,18 @@ static const CGFloat kMGStatusIconSize = 16;
 
 #pragma mark - 更新检查
 
+/// 蓝牙设备列表或电量变化：直接把最新蓝牙字段写进当前快照并重绘，不等下一秒采样
+- (void)bluetoothDevicesDidChange {
+    MGBluetoothMonitor *bt = [MGBluetoothMonitor shared];
+    if (_lastSnapshot) {
+        _lastSnapshot.bluetoothState = bt.state;
+        _lastSnapshot.bluetoothDevices = bt.devices;
+        _lastSnapshot.bluetoothPairedCount = bt.pairedCount;
+    }
+    _panelView.snapshot = _lastSnapshot;
+    _panelView.needsDisplay = YES;
+}
+
 - (void)setupUpdateChecker {
     MGUpdate *upd = [MGUpdate shared];
 
@@ -595,6 +610,8 @@ static const CGFloat kMGStatusIconSize = 16;
     }
     // 打开瞬间先用缓存刷新一次，并把尺寸算准，否则首帧会被旧的 contentSize 裁掉底部
     _historyFetchedAt = 0;
+    // 打开面板时强制重读一次已连接 BLE 外设电量（忽略 30 秒冷却），回来后再即时刷新 UI
+    [[MGBluetoothMonitor shared] refreshNowForceBattery];
     [self samplerDidUpdate:[_sampler sampleOnce]];
     [self resizePanelToFit];
 

@@ -17,12 +17,20 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)shared;
 
+/// 任一外设电量值首次读到或发生变化时在主线程回调（用于让 UI 立刻刷新，不等轮询）
+@property (nonatomic, copy, nullable) void (^onBatteryChange)(void);
+
 /// 启动（首次会创建 CBCentralManager，可能触发系统蓝牙权限提示）
 - (void)start;
-/// 重新检查系统已连接且带 Battery Service 的 BLE 外设，必要时补连/重读
+/// 重新检查系统已连接且带 Battery Service 的 BLE 外设，必要时补连/按冷却周期重读
 - (void)refreshNow;
+/// 立刻重读所有已连接外设的电量（打开面板时用，忽略冷却周期）
+- (void)refreshNowForceRead:(BOOL)forceRead;
 /// 按设备名查询电量（0–100）；未知返回 -1。大小写、首尾空白与零宽字符不敏感
 - (int)batteryPercentForName:(NSString *)name;
+/// 当前系统已连接、带 Battery Service 的 BLE 外设快照
+/// 每项：@{@"id": identifier, @"name": 原始名, @"percent": @(-1…100)}
+- (NSArray<NSDictionary<NSString *, id> *> *)connectedPeripheralsSnapshot;
 
 @end
 

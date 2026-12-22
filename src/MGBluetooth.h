@@ -44,9 +44,14 @@ typedef NS_ENUM(NSInteger, MGBluetoothState) {
 @property (nonatomic, copy, nullable) void (^onLowBatteryAlert)(MGBluetoothDevice *device,
                                                                NSString *detail, int pct);
 
+/// 设备列表 / 电量发生变化时在主线程回调（用于打开面板时即时刷新，不等下一秒采样）
+@property (nonatomic, copy, nullable) void (^onDevicesChanged)(void);
+
 /// 启动 5 秒周期的后台刷新（首次会同步读一次）
 - (void)start;
 - (void)refreshNow;
+/// 立即重读已连接 BLE 外设电量并刷新设备列表（打开面板时调用）
+- (void)refreshNowForceBattery;
 
 @end
 

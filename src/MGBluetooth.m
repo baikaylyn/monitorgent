@@ -19,6 +19,7 @@
     BOOL _loaded;
     NSTimer *_timer;
     NSMutableSet<NSString *> *_lowAlerted;   // 本轮低电量已提醒过的设备（地址）
+    NSString *_deviceSignature;              // 设备列表+电量签名，避免无变化时每 5 秒刷 UI
 }
 
 + (instancetype)shared {
@@ -47,15 +48,46 @@
 - (void)start {
     if (_started) { [self refreshNow]; return; }
     _started = YES;
-    [[MGBLEBatteryMonitor shared] start];
-    [self refreshNow];
+    MGBLEBatteryMonitor *ble = [MGBLEBatteryMonitor shared];
     __weak typeof(self) weakSelf = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) {
+    ble.onBatteryChange = ^{
+        // CoreBluetooth 通知或读取回来值变化：立即刷新设备列表并通知 UI，不等 5 秒轮询
+        MGBluetoothMonitor *s2 = weakSelf;
+        if (!s2) return;
+        if ([NSThread isMainThread]) [s2 refreshNow];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [s2 refreshNow]; });
+    };
+    // 新设备连上/断开时系统会发通知：立即刷新，不等定时器
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(bluetoothConnectionChanged:)
+               name:kIOBluetoothDeviceNotificationNameConnected object:nil];
+    [nc addObserver:self selector:@selector(bluetoothConnectionChanged:)
+               name:kIOBluetoothDeviceNotificationNameDisconnected object:nil];
+    [ble start];
+    [self refreshNow];
+    // 3 秒兜底轮询：只读本地已配对/连接列表，开销很小；新设备与电量变化由通知/回调即时触发
+    _timer = [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t) {
         [weakSelf refreshNow];
     }];
 }
 
+- (void)bluetoothConnectionChanged:(NSNotification *)note {
+    // 通知到达时 isConnected / 电量字段可能还没写完，稍等 0.25 秒再读
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf refreshNow];
+    });
+}
+
 #pragma mark - 名称/图标
+
+static NSString *MGBTCleanName(NSString *raw);
+
+static NSString *MGBTNormalizeName(NSString *raw) {
+    NSString *s = MGBTCleanName(raw);
+    return s.length ? s.lowercaseString : @"";
+}
 
 static NSString *MGBTCleanName(NSString *raw) {
     if (!raw.length) return nil;
@@ -120,9 +152,18 @@ static void MGBTLog(NSString *fmt, ...) {
 }
 
 - (void)refreshNow {
+    [self refreshDevicesWithForcedBleRead:NO];
+}
+
+- (void)refreshNowForceBattery {
+    [self refreshDevicesWithForcedBleRead:YES];
+}
+
+- (void)refreshDevicesWithForcedBleRead:(BOOL)forceBleRead {
     @try {
     MGBLEBatteryMonitor *ble = [MGBLEBatteryMonitor shared];
-    [ble refreshNow];
+    if (forceBleRead) [ble refreshNowForceRead:YES];
+    else [ble refreshNow];
     IOBluetoothHostController *hc = [IOBluetoothHostController defaultController];
     MGBluetoothState st;
     if (!hc) {
@@ -164,6 +205,36 @@ static void MGBTLog(NSString *fmt, ...) {
         }
         [connected addObject:item];
     }
+    // 补充系统里已连接、但不在 IOBluetooth 已配对列表中的纯 BLE 外设
+    // （比如只走 BLE GATT 的键盘/鼠标/耳机）：只要带 Battery Service 就能显示出来
+    NSMutableSet<NSString *> *seenNames = [NSMutableSet set];
+    for (MGBluetoothDevice *it in connected) {
+        NSString *n = MGBTNormalizeName(it.name);
+        if (n.length) [seenNames addObject:n];
+    }
+    for (NSDictionary<NSString *, id> *bd in [ble connectedPeripheralsSnapshot]) {
+        NSString *pid = [bd[@"id"] isKindOfClass:[NSString class]] ? bd[@"id"] : @"";
+        if (!pid.length) continue;
+        NSString *rawName = [bd[@"name"] isKindOfClass:[NSString class]] ? bd[@"name"] : @"";
+        NSString *clean = MGBTCleanName(rawName);
+        NSString *norm = MGBTNormalizeName(clean ?: @"");
+        if (norm.length && [seenNames containsObject:norm]) continue;   // 已由 IOBluetooth 列出
+        MGBluetoothDevice *item = [[MGBluetoothDevice alloc] init];
+        item.name = clean.length ? clean : @"未命名蓝牙设备";
+        item.address = [@"BLE:" stringByAppendingString:pid];
+        item.connected = YES;
+        NSString *kind = nil, *sym = nil;
+        MGBTClassify(item.name, 0, &kind, &sym);
+        item.kind = kind;
+        item.symbol = sym;
+        int pct = [bd[@"percent"] isKindOfClass:[NSNumber class]] ? [bd[@"percent"] intValue] : -1;
+        item.batteryCombined = (pct >= 0 && pct <= 100) ? pct : -1;
+        item.batteryLeft = -1;
+        item.batteryRight = -1;
+        item.batteryCase = -1;
+        if (norm.length) [seenNames addObject:norm];
+        [connected addObject:item];
+    }
     [connected sortUsingComparator:^NSComparisonResult(MGBluetoothDevice *a, MGBluetoothDevice *b) {
         return [a.name localizedCaseInsensitiveCompare:b.name];
     }];
@@ -171,9 +242,26 @@ static void MGBTLog(NSString *fmt, ...) {
     _state = st;
     _pairedCount = (NSInteger)paired.count;
     _devices = [connected copy];
+
+    // 生成轻量签名：只有状态 / 设备 / 电量真的变了才回调，避免每 5 秒无意义重绘
+    NSMutableString *sig = [NSMutableString stringWithFormat:@"%ld|%ld", (long)st, (long)paired.count];
+    for (MGBluetoothDevice *d in connected) {
+        [sig appendFormat:@"|%@:%d,%d,%d,%d:%d", d.address ?: d.name ?: @"",
+            d.connected, d.batteryCombined, d.batteryLeft, d.batteryRight, d.batteryCase];
+    }
+    BOOL changed = !_loaded || ![_deviceSignature isEqualToString:sig];
+    _deviceSignature = [sig copy];
     _loaded = YES;
     [self evaluateLowBattery:connected];
-    MGBTLog(@"done state=%ld connected=%lu", (long)_state, (unsigned long)_devices.count);
+    MGBTLog(@"done state=%ld connected=%lu changed=%d", (long)_state,
+            (unsigned long)_devices.count, changed);
+    if (changed) {
+        void (^cb)(void) = self.onDevicesChanged;
+        if (cb) {
+            if ([NSThread isMainThread]) cb();
+            else dispatch_async(dispatch_get_main_queue(), cb);
+        }
+    }
     } @catch (NSException *ex) {
         MGBTLog(@"exception %@", ex);
         _state = MGBluetoothStateUnknown;

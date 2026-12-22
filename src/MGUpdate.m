@@ -384,12 +384,15 @@ static NSString *MGShellQuote(NSString *s) {
         [seen addObject:s];
         [out addObject:u];
     };
+    // 国内网络直连 GitHub 资产常限速到几十 KB/s，但不断流；镜像能跑满带宽。
+    // 因此 github.com 资产先走镜像（gh-proxy 优先），再回退直连；有 SHA-256 兜底不会装错包。
     for (NSURL *base in bases) {
-        addCand(base.absoluteString);
-        if (![base.host.lowercaseString isEqualToString:@"github.com"]) continue;
-        for (NSString *prefix in MGDownloadMirrorPrefixes()) {
-            addCand([prefix stringByAppendingString:base.absoluteString]);
+        if ([base.host.lowercaseString isEqualToString:@"github.com"]) {
+            for (NSString *prefix in MGDownloadMirrorPrefixes()) {
+                addCand([prefix stringByAppendingString:base.absoluteString]);
+            }
         }
+        addCand(base.absoluteString);
     }
     return out;
 }
@@ -1162,16 +1165,17 @@ didCompleteWithError:(NSError *)error {
     // 下载候选：直连 + 镜像队列；Release 页面（非 .dmg）不会被当成资产
     NSString *canon = @"https://github.com/baikaylyn/monitorgent/releases/download/v1.0.0/MonitorGent-1.0.0.dmg";
     NSArray<NSURL *> *c1 = [self downloadCandidateURLsForPrimaryURL:canon tag:@"v1.0.0" version:@"1.0.0"];
-    BOOL c1ok = c1.count == 4 && [c1[0].absoluteString isEqualToString:canon] &&
-                [c1[1].absoluteString isEqualToString:[@"https://gh-proxy.com/" stringByAppendingString:canon]];
+    BOOL c1ok = c1.count == 4 &&
+                [c1[0].absoluteString isEqualToString:[@"https://gh-proxy.com/" stringByAppendingString:canon]] &&
+                [c1[3].absoluteString isEqualToString:canon];
     if (!c1ok) ok = NO;
-    [log appendFormat:@"  %@ 下载候选直连 + 3 镜像去重（%lu 条）\n", c1ok ? @"✓" : @"✗", (unsigned long)c1.count];
+    [log appendFormat:@"  %@ 下载候选 3 镜像优先 + 直连兜底去重（%lu 条）\n", c1ok ? @"✓" : @"✗", (unsigned long)c1.count];
 
     NSArray<NSURL *> *c2 = [self downloadCandidateURLsForPrimaryURL:
         @"https://github.com/baikaylyn/monitorgent/releases/tag/v1.0.0" tag:@"v1.0.0" version:@"1.0.0"];
-    BOOL c2ok = c2.count == 4 && [c2[0].absoluteString isEqualToString:canon];
+    BOOL c2ok = c2.count == 4 && [c2[3].absoluteString isEqualToString:canon];
     if (!c2ok) ok = NO;
-    [log appendFormat:@"  %@ 非 DMG 的 primary 回退到发版约定直链\n", c2ok ? @"✓" : @"✗"];
+    [log appendFormat:@"  %@ 非 DMG 的 primary 回退到镜像优先候选\n", c2ok ? @"✓" : @"✗"];
 
     // 更新清单：合法清单解析；非法 SHA / 路径穿越 / 缺失项全部拒绝
     NSString *manifestJSON = @"{\"version\":\"1.0.1\",\"tag\":\"v1.0.1\","

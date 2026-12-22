@@ -9,6 +9,10 @@
 static CBUUID *MGBLBatteryServiceUUID(void) { return [CBUUID UUIDWithString:@"180F"]; }
 static CBUUID *MGBLBatteryLevelUUID(void) { return [CBUUID UUIDWithString:@"2A19"]; }
 
+// 电池服务规范要求电量变化时发通知（已经订阅）；但不少外设通知不积极或只在连接/读取时给值。
+// 30 秒兜底重读一次：对 1 字节 GATT read 来说功耗可忽略，又不会像秒级轮询那样频繁唤醒外设。
+static const NSTimeInterval kMGBLReReadInterval = 30.0;
+
 static NSString *MGBLNormalizeName(NSString *raw) {
     if (!raw.length) return @"";
     NSMutableString *s = [raw mutableCopy];
@@ -84,6 +88,15 @@ static void MGBLLog(NSString *fmt, ...) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshNow]; });
         return;
     }
+    [self refreshNowForceRead:NO];
+}
+
+- (void)refreshNowForceRead:(BOOL)forceRead {
+    if (!_started) { [self start]; return; }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshNowForceRead:forceRead]; });
+        return;
+    }
     if (!_central || _central.state != CBManagerStatePoweredOn) return;
 
     NSArray<CBPeripheral *> *ps = [_central retrieveConnectedPeripheralsWithServices:@[MGBLBatteryServiceUUID()]] ?: @[];
@@ -98,10 +111,14 @@ static void MGBLLog(NSString *fmt, ...) {
             @synchronized (_nameByID) { _nameByID[pid] = norm; }
         }
         CBPeripheral *existing = _peripherals[pid];
-        if (p.state == CBPeripheralStateConnected && existing == p) {
-            // 已读过的设备仅在超过 60 秒后重读，避免无意义的 BLE 往返
+        if (p.state == CBPeripheralStateConnected) {
+            // 系统已连接时也要挂上 delegate，否则收不到 read 回调与通知；
+            // 对象可能是系统重建过的新实例，直接按当前对象重新读取。
+            p.delegate = self;
+            _peripherals[pid] = p;
+            [_connectStarted removeObjectForKey:pid];
             NSNumber *lr = _lastRead[pid];
-            if (!lr || now - lr.doubleValue > 60.0) {
+            if (existing != p || forceRead || !lr || now - lr.doubleValue > kMGBLReReadInterval) {
                 [self readBatteryFromPeripheral:p];
             }
             continue;
@@ -109,13 +126,8 @@ static void MGBLLog(NSString *fmt, ...) {
         // 连接请求挂起超过 20 秒视为失败，取消后重试
         NSNumber *tried = _connectStarted[pid];
         if (tried && now - tried.doubleValue < 20.0) continue;
-        if (p.state == CBPeripheralStateConnected) {
-            // 对象被系统重建过，直接用新对象
-            _peripherals[pid] = p;
-        } else {
-            p.delegate = self;
-            _peripherals[pid] = p;
-        }
+        p.delegate = self;
+        _peripherals[pid] = p;
         _connectStarted[pid] = @(now);
         MGBLLog(@"connect %@ (%@) state=%ld", p.name, pid, (long)p.state);
         [_central connectPeripheral:p options:nil];
@@ -140,6 +152,26 @@ static void MGBLLog(NSString *fmt, ...) {
         [_lastRead removeObjectForKey:pid];
         @synchronized (_nameByID) { [_nameByID removeObjectForKey:pid]; }
     }
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)connectedPeripheralsSnapshot {
+    NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
+    NSDictionary<NSString *, CBPeripheral *> *snapshot = nil;
+    @synchronized (_peripherals) { snapshot = [_peripherals copy]; }
+    for (NSString *pid in snapshot) {
+        CBPeripheral *p = snapshot[pid];
+        NSString *name = p.name ?: @"";
+        NSString *norm = MGBLNormalizeName(name);
+        int pct = -1;
+        if (norm.length) {
+            @synchronized (_percentByName) {
+                NSNumber *n = _percentByName[norm];
+                if (n) pct = n.intValue;
+            }
+        }
+        [out addObject:@{@"id": pid ?: @"", @"name": name, @"percent": @(pct)}];
+    }
+    return out;
 }
 
 - (int)batteryPercentForName:(NSString *)name {
@@ -181,9 +213,19 @@ static void MGBLLog(NSString *fmt, ...) {
     NSString *norm = MGBLNormalizeName(p.name);
     if (!norm.length || !pid.length) return;
     @synchronized (_nameByID) { _nameByID[pid] = norm; }
-    @synchronized (_percentByName) { _percentByName[norm] = @(pct); }
+    BOOL changed = NO;
+    @synchronized (_percentByName) {
+        NSNumber *old = _percentByName[norm];
+        changed = (old == nil || old.intValue != pct);
+        _percentByName[norm] = @(pct);
+    }
     _lastRead[pid] = @([NSDate timeIntervalSinceReferenceDate]);
-    MGBLLog(@"battery %@ (%@) = %d%%", p.name, pid, pct);
+    MGBLLog(@"battery %@ (%@) = %d%%%@", p.name, pid, pct, changed ? @" (changed)" : @"");
+    if (changed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_onBatteryChange) self->_onBatteryChange();
+        });
+    }
 }
 
 #pragma mark - CBCentralManagerDelegate

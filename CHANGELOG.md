@@ -1,3 +1,16 @@
+## 1.0.2 — 2026-12-22
+
+- **下载候选改为「镜像优先 + 直连兜底」**：实测当前网络 GitHub 资产直连会以约 22 KB/s 持续传输（`didReceiveData` 不断流，空闲超时不会触发，1 MB 也要 ~42 秒），而 `gh-proxy.com` 约 8 秒完成。现在 github.com 资产按 `gh-proxy.com` → `ghfast.top` → `ghproxy.net` → 直连 的顺序尝试；有清单 SHA-256 兜底，不会装错包，同时把常见国内网络的「立即更新」耗时从 ~80 秒压到 ~10 秒级。
+- **蓝牙电量更新率优化（事件驱动 + 冷却重读）**：
+  - 蓝牙电量服务 `0x2A19` 的 notify 回调现在会触发 `onBatteryChange`，`MGBluetoothMonitor` 立刻重建设备列表并通过 `onDevicesChanged` 直写当前快照、重绘面板——电量变化不再等 5 秒轮询，低电量弹窗也更跟手
+  - 兜底重读周期 60 秒 → 30 秒；打开菜单栏面板时调用 `refreshNowForceBattery` 强制重读一次已连接 BLE 外设（忽略冷却）
+  - 修复「系统已连接外设」分支未设置 `CBPeripheral.delegate` 的隐患：现在先挂 delegate 再读电量，对象被系统重建时也能收到读取/通知回调
+  - 按蓝牙 Battery Service 规范（值变化时通知）与功耗取舍：不采用秒级轮询，避免频繁唤醒外设；兜底 30 秒对 1 字节 GATT read 的功耗可忽略
+  - **新设备自动发现更及时**：监听系统 `IOBluetoothDeviceConnected` / `Disconnected` 通知，连上/断开后约 0.25 秒即刷新；兜底轮询 5 秒 → 3 秒
+  - **补全纯 BLE 设备**：系统里已连接、但不在 IOBluetooth 已配对列表中的 BLE 外设（仅走 GATT Battery Service 的键盘/鼠标/耳机）现在也会自动出现在蓝牙卡里；已由 IOBluetooth 列出的同名设备不重复展示
+- **验证**：`./verify.sh` 四段全绿；下载耗时实测从 ~42 秒（直连限速）降到 ~8 秒（gh-proxy）。
+
+
 ## 1.0.1 — 2026-12-22
 
 借鉴开源桌面更新方案（红果短剧所用 Electron `electron-updater` + `Squirrel.Mac` + 无 Developer ID 时的自替换分支，以及 Sparkle / Tauri Updater / Velopack 的清单签名与原子发布思路），把在线更新从「能查到」补强为「查到就一定下得下、校得准、装得上」：

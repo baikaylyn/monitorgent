@@ -80,34 +80,31 @@ int main(int argc, const char *argv[]) {
                 return MGRenderMenuMockToPNG(argv[i + 1], kind);
             }
             if (strcmp(argv[i], "--render-status-extras") == 0 && i + 1 < argc) {
-                // 副读数扩充后的对照表：温度计 / 功率 / 风扇 / 内存 / 负载 / 网络
-                struct { const char *ring; BOOL thermo; double temp; BOOL batt; const char *txt; } items[] = {
-                    {"54%", YES, 25.9, YES, "25.9°C"},
-                    {"54%", YES, 42.3, NO, "42.3°C"},
-                    {"54%", NO, NAN, NO, "18.4W"},
-                    {"54%", NO, NAN, NO, "1.2k"},
-                    {"54%", NO, NAN, NO, "69%"},
-                    {"54%", NO, NAN, NO, "1.42"},
-                    {"54%", NO, NAN, NO, "↓1.2M"},
-                };
-                int n = (int)(sizeof(items) / sizeof(items[0]));
-                CGFloat scale = 2.0, iconSize = 18, cellW = 170, cellH = 30;
+                // 多选副读数对照表：主读数 + 1~4 项附加（温度计/纯文字混排）
+                NSArray<NSArray *> *rows = @[
+                    @[@"37%", @[@{@"kind":@1, @"text":@"25.2°C", @"temp":@25.2, @"battery":@YES}]],
+                    @[@"69%", @[@{@"kind":@1, @"text":@"42.3°C", @"temp":@42.3, @"battery":@NO},
+                                @{@"kind":@0, @"text":@"18.4W"}]],
+                    @[@"54%", @[@{@"kind":@1, @"text":@"25.2°C", @"temp":@25.2, @"battery":@YES},
+                                @{@"kind":@0, @"text":@"18.4W"},
+                                @{@"kind":@0, @"text":@"1.2k"},
+                                @{@"kind":@0, @"text":@"1.42"}]],
+                    @[@"54%", @[@{@"kind":@0, @"text":@"69%"},
+                                @{@"kind":@0, @"text":@"↓1.2M"}]],
+                    @[@"", @[@{@"kind":@1, @"text":@"25.2°C", @"temp":@25.2, @"battery":@NO}]],
+                ];
+                NSUInteger n = rows.count;
+                CGFloat scale = 2.0, iconSize = 18, cellW = 320, cellH = 30;
                 NSImage *canvas = [[NSImage alloc] initWithSize:NSMakeSize(cellW * 2, cellH * n)];
                 [canvas lockFocus];
-                for (int r = 0; r < n; r++) {
+                for (NSUInteger r = 0; r < n; r++) {
                     for (int d = 0; d < 2; d++) {
                         BOOL dark = d == 0;
                         CGFloat x0 = d * cellW, y0 = (n - 1 - r) * cellH;
                         [[NSColor colorWithSRGBRed:(dark?0.11:0.93) green:(dark?0.11:0.93)
                                              blue:(dark?0.12:0.94) alpha:1] setFill];
                         NSRectFill(NSMakeRect(x0, y0, cellW, cellH));
-                        NSString *txt = [NSString stringWithUTF8String:items[r].txt];
-                        NSImage *ic = MGStatusCompositeImageExtra(0.54, 2,
-                                                                  [NSString stringWithUTF8String:items[r].ring],
-                                                                  items[r].thermo, items[r].temp,
-                                                                  items[r].batt,
-                                                                  items[r].thermo ? txt : nil,
-                                                                  items[r].thermo ? nil : txt,
+                        NSImage *ic = MGStatusCompositeImageMulti(0.54, 2, rows[r][0], rows[r][1],
                                                                   iconSize, scale, dark, 0, MGGaugeStylePill);
                         [ic drawInRect:NSMakeRect(x0 + 14, y0 + (cellH - iconSize) / 2, ic.size.width, iconSize)];
                     }

@@ -362,42 +362,77 @@ NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSStrin
                                      NSString *tempText, NSString *extraText,
                                      CGFloat ringSize, CGFloat scale, BOOL dark,
                                      int badge, MGGaugeStyle gaugeStyle) {
-    // 菜单栏排布：压力胶囊 压力数 ｜ 温度计 温度数 / 或 ｜ 纯文字副读数
+    NSMutableArray<NSDictionary *> *extras = [NSMutableArray array];
+    if (showThermometer) {
+        [extras addObject:@{ @"kind": @1, @"text": tempText ?: @"", @"temp": @(tempC),
+                             @"battery": @(batteryTemp) }];
+    } else if (extraText.length) {
+        [extras addObject:@{ @"kind": @0, @"text": extraText }];
+    }
+    return MGStatusCompositeImageMulti(ringFrac, pressureLevel, ringText, extras,
+                                       ringSize, scale, dark, badge, gaugeStyle);
+}
+
+NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSString *ringText,
+                                     NSArray<NSDictionary *> *extras,
+                                     CGFloat ringSize, CGFloat scale, BOOL dark,
+                                     int badge, MGGaugeStyle gaugeStyle) {
+    // 菜单栏排布：压力标记 主读数 ｜ 副读数1 ｜ 副读数2 ｜ …（温度计或纯文字）
     // 文字也画进位图里，是为了能精确控制"图标-数字-分隔线"的节奏；
     // NSStatusItem 只有一个 image + 一个 attributedTitle，做不到图标夹在文字中间。
     if (scale <= 0) scale = 2.0;
     NSFont *font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
 
-    const CGFloat gapIconText = 5.0;    // 图标 → 数字（胶囊窄，间距给够才不会贴住）
-    const CGFloat gapTextSep  = 6.0;    // 数字 → 分隔线
-    const CGFloat gapSepIcon  = 6.0;    // 分隔线 → 温度计
-    const CGFloat gapIconText2 = 3.0;   // 温度计 → 温度
+    const CGFloat gapIconText = 5.0;
+    const CGFloat gapTextSep  = 6.0;
+    const CGFloat gapSepIcon  = 6.0;
+    const CGFloat gapIconText2 = 3.0;
     const CGFloat sepW = 1.0;
+    const CGFloat thermoW = ringSize * 0.70;
 
     CGFloat h = ringSize;
-    CGFloat iconW = MGGaugeIconWidth(gaugeStyle, ringSize);   // 胶囊 0.46 宽，圆环 0.88 宽
+    CGFloat iconW = MGGaugeIconWidth(gaugeStyle, ringSize);
     CGFloat ringTextW = MGStatusTextWidth(ringText, font);
-    CGFloat thermoW = showThermometer ? ringSize * 0.70 : 0;
-    CGFloat tempTextW = showThermometer ? MGStatusTextWidth(tempText, font) : 0;
-    CGFloat extraW = (!showThermometer && extraText.length) ? MGStatusTextWidth(extraText, font) : 0;
-    BOOL hasSep = (ringTextW > 0 && (showThermometer || extraW > 0));
+
+    // 预计算每个附加项的宽度
+    NSUInteger n = extras.count;
+    CGFloat *itemW = n ? calloc(n, sizeof(CGFloat)) : NULL;
+    CGFloat *itemTextW = n ? calloc(n, sizeof(CGFloat)) : NULL;
+    for (NSUInteger i = 0; i < n; i++) {
+        NSDictionary *it = extras[i];
+        BOOL thermo = [it[@"kind"] integerValue] == 1;
+        NSString *txt = it[@"text"] ?: @"";
+        itemTextW[i] = MGStatusTextWidth(txt, font);
+        itemW[i] = thermo ? (thermoW + gapIconText2 + itemTextW[i]) : itemTextW[i];
+    }
 
     CGFloat x = 0;
-    CGFloat ringX = x;
+    CGFloat ringX = 0;
     x += iconW;
     CGFloat ringTextX = 0;
-    if (ringTextW > 0) { x += gapIconText; ringTextX = x; x += ringTextW; }
-    CGFloat sepX = 0;
-    if (hasSep) { x += gapTextSep; sepX = x; x += sepW + gapSepIcon; }
-    CGFloat thermoX = x;
-    CGFloat extraX = x;
-    if (showThermometer) { x += thermoW + gapIconText2 + tempTextW; }
-    else if (extraW > 0) { x += extraW; }
+    BOOL hasContent = NO;
+    if (ringTextW > 0) {
+        x += gapIconText; ringTextX = x; x += ringTextW; hasContent = YES;
+    }
+    CGFloat *itemX = n ? calloc(n, sizeof(CGFloat)) : NULL;
+    CGFloat *sepX = n ? calloc(n, sizeof(CGFloat)) : NULL;
+    BOOL *itemHasSep = n ? calloc(n, sizeof(BOOL)) : NULL;
+    for (NSUInteger i = 0; i < n; i++) {
+        if (itemW[i] <= 0) { itemX[i] = x; continue; }
+        if (hasContent) {
+            x += gapTextSep; sepX[i] = x; x += sepW + gapSepIcon; itemHasSep[i] = YES;
+        } else {
+            x += gapIconText;
+        }
+        itemX[i] = x;
+        x += itemW[i];
+        hasContent = YES;
+    }
     CGFloat totalW = MAX(x, iconW);
 
     NSInteger pxW = (NSInteger)lround(totalW * scale);
     NSInteger pxH = (NSInteger)lround(h * scale);
-    if (pxW <= 0 || pxH <= 0) return nil;
+    if (pxW <= 0 || pxH <= 0) { free(itemW); free(itemTextW); free(itemX); free(sepX); free(itemHasSep); return nil; }
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                                     pixelsWide:pxW
                                                                     pixelsHigh:pxH
@@ -408,16 +443,14 @@ NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSStrin
                                                                   colorSpaceName:NSDeviceRGBColorSpace
                                                                      bytesPerRow:0
                                                                     bitsPerPixel:0];
-    if (!rep) return nil;
+    if (!rep) { free(itemW); free(itemTextW); free(itemX); free(sepX); free(itemHasSep); return nil; }
     rep.size = NSMakeSize(totalW, h);
 
     NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    if (!ctx) return nil;
+    if (!ctx) { free(itemW); free(itemTextW); free(itemX); free(sepX); free(itemHasSep); return nil; }
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext = ctx;
 
-    // 注意：这里传 iconW 宽的盒子（不是 ringSize），否则会在图标盒里居中留出半侧空白，
-    // 把「图标 → 数字」的间距吃掉，数字会贴到标记上。
     NSRect markRect = NSMakeRect(ringX, (ringSize - MIN(iconW, ringSize)) / 2.0,
                                  iconW, MIN(iconW, ringSize));
     if (gaugeStyle == MGGaugeStyleRing) {
@@ -427,13 +460,10 @@ NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSStrin
                         MGPressureRingColor(pressureLevel), dark);
     }
 
-    // 角点：贴在标记右上角外侧，不改变整体宽度预算（menu bar 已经很挤）
-    // 红=降频（更急），黄=后台有异常进程
     if (badge > 0) {
         CGFloat d = MAX(2.6, ringSize * 0.20);
         NSRect dotRect = NSMakeRect(ringX + iconW - d * 0.35, ringSize - d * 0.75, d, d);
         NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:dotRect];
-        // 先垫一圈背景色描边，避免压在浅色壁纸上糊掉
         NSColor *halo = dark ? [NSColor colorWithWhite:0.10 alpha:1.0]
                              : [NSColor colorWithWhite:0.98 alpha:1.0];
         NSBezierPath *haloPath = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dotRect, -1.2, -1.2)];
@@ -447,30 +477,36 @@ NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSStrin
         [dot fill];
     }
 
-    // 数字用中性色（跟随菜单栏深浅），颜色只交给胶囊和温度计，
-    // 这样和系统自带项目排在一起不突兀；彩色数字在浅色壁纸上尤其脏。
     NSColor *textColor = dark ? [NSColor colorWithWhite:0.96 alpha:1.0]
                               : [NSColor colorWithWhite:0.12 alpha:1.0];
     MGStatusDrawText(ringText, ringTextX, h, ringTextW, font, textColor);
 
-    if (hasSep) {
-        // 分隔线：细竖线比「｜」字形更干净，高度略小于图标
-        NSColor *sepColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.26]
-                                 : [NSColor colorWithWhite:0.0 alpha:0.20];
-        [sepColor setFill];
-        NSRectFill(NSMakeRect(sepX, (h - h * 0.62) / 2.0, sepW, h * 0.62));
-    }
-
-    if (showThermometer) {
-        CGFloat th = h * 0.96;
-        MGDrawThermometer(NSMakeRect(thermoX, (h - th) / 2.0, thermoW, th),
-                          tempC, batteryTemp, dark);
-        MGStatusDrawText(tempText, thermoX + thermoW + gapIconText2, h, tempTextW,
-                         font, textColor);
-    } else if (extraW > 0) {
-        MGStatusDrawText(extraText, extraX, h, extraW, font, textColor);
+    for (NSUInteger i = 0; i < n; i++) {
+        if (itemW[i] <= 0) continue;
+        if (itemHasSep[i]) {
+            NSColor *sepColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.26]
+                                     : [NSColor colorWithWhite:0.0 alpha:0.20];
+            [sepColor setFill];
+            NSRectFill(NSMakeRect(sepX[i], (h - h * 0.62) / 2.0, sepW, h * 0.62));
+        }
+        NSDictionary *it = extras[i];
+        BOOL thermo = [it[@"kind"] integerValue] == 1;
+        NSString *txt = it[@"text"] ?: @"";
+        if (thermo) {
+            double tempC = [it[@"temp"] doubleValue];
+            BOOL batteryTemp = [it[@"battery"] boolValue];
+            CGFloat th = h * 0.96;
+            MGDrawThermometer(NSMakeRect(itemX[i], (h - th) / 2.0, thermoW, th),
+                              tempC, batteryTemp, dark);
+            MGStatusDrawText(txt, itemX[i] + thermoW + gapIconText2, h, itemTextW[i],
+                             font, textColor);
+        } else {
+            MGStatusDrawText(txt, itemX[i], h, itemTextW[i], font, textColor);
+        }
     }
     [NSGraphicsContext restoreGraphicsState];
+
+    free(itemW); free(itemTextW); free(itemX); free(sepX); free(itemHasSep);
 
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(totalW, h)];
     [image addRepresentation:rep];

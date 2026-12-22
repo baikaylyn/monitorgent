@@ -69,6 +69,15 @@ NSImage *MGStatusCompositeImageExtra(double ringFrac, int pressureLevel, NSStrin
                                      CGFloat ringSize, CGFloat scale, BOOL dark,
                                      int badge, MGGaugeStyle gaugeStyle);
 
+/// 多项副读数：菜单栏可同时展示主读数 + 多个附加项（温度计 / 纯文字混排），分隔线依次隔开。
+/// extras 数组元素为字典：
+///   kind: @0 纯文字（读 text）；@1 温度计（读 temp、battery、text）
+///   text: 显示文字（NSString）；temp: 温度值（NSNumber double，可 NAN）；battery: @YES 时温度计按电池色带
+NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSString * _Nullable ringText,
+                                     NSArray<NSDictionary *> *extras,
+                                     CGFloat ringSize, CGFloat scale, BOOL dark,
+                                     int badge, MGGaugeStyle gaugeStyle);
+
 /// 温度计低/中/高对照图（自检用）
 NSImage *MGTempIconSheet(CGFloat cellH);
 

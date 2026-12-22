@@ -165,19 +165,14 @@ NSFont *MGFont(CGFloat size, NSFontWeight weight, BOOL mono) {
     return font;
 }
 
-/// 渐变也按 (种类, 颜色) 缓存：每帧每张图新建 NSGradient 是纯浪费
+/// 渐变构造。
+/// 注意：以前这里按 (kind, 颜色指针) 缓存，NSColor 临时对象释放后地址会被别的颜色复用
+/// （比如红色告警/系统色），导致功率曲线下方的青蓝面积图偶发拿到红色渐变，
+/// 看起来就是「曲线下面一闪一闪发红」。颜色对象不能按指针做缓存键，
+/// 这里直接每次新建 NSGradient（很轻，不做缓存）。
 NSGradient *MGGradient(NSColor *color, NSArray<NSColor *> *stops, int kind) {
-    static NSMutableDictionary<NSString *, NSGradient *> *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
-
-    NSString *key = [NSString stringWithFormat:@"%d|%p", kind, (__bridge void *)color];
-    NSGradient *g = cache[key];
-    if (!g) {
-        g = [[NSGradient alloc] initWithColors:stops];
-        if (g) cache[key] = g;
-    }
-    return g;
+    (void)color; (void)kind;
+    return [[NSGradient alloc] initWithColors:stops];
 }
 
 #pragma mark - 渲染时钟

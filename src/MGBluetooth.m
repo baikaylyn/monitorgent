@@ -42,7 +42,7 @@
 - (BOOL)loaded { return _loaded; }
 
 - (void)start {
-    if (_started) return;
+    if (_started) { [self refreshNow]; return; }
     _started = YES;
     [self refreshNow];
     __weak typeof(self) weakSelf = self;
@@ -105,7 +105,18 @@ static int MGBTReadInt(id dev, NSString *selectorName) {
 
 #pragma mark - 刷新
 
+static void MGBTLog(NSString *fmt, ...) {
+    if (!getenv("MG_BT_DEBUG")) return;
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+    FILE *fp = fopen("/tmp/mgbt-debug.log", "a");
+    if (fp) { fputs(line.UTF8String, fp); fclose(fp); }
+}
+
 - (void)refreshNow {
+    @try {
     IOBluetoothHostController *hc = [IOBluetoothHostController defaultController];
     MGBluetoothState st;
     if (!hc) {
@@ -118,6 +129,7 @@ static int MGBTReadInt(id dev, NSString *selectorName) {
     if (st == MGBluetoothStateOn) {
         paired = [IOBluetoothDevice pairedDevices] ?: @[];
     }
+    MGBTLog(@"refresh hc=%p state=%ld paired=%lu", hc, (long)st, (unsigned long)paired.count);
 
     NSMutableArray<MGBluetoothDevice *> *connected = [NSMutableArray array];
     for (IOBluetoothDevice *d in paired) {
@@ -148,6 +160,12 @@ static int MGBTReadInt(id dev, NSString *selectorName) {
     _pairedCount = (NSInteger)paired.count;
     _devices = [connected copy];
     _loaded = YES;
+    MGBTLog(@"done state=%ld connected=%lu", (long)_state, (unsigned long)_devices.count);
+    } @catch (NSException *ex) {
+        MGBTLog(@"exception %@", ex);
+        _state = MGBluetoothStateUnknown;
+        _loaded = YES;
+    }
 }
 
 @end

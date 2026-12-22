@@ -318,6 +318,9 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
     d.topProcesses = src.topProcesses;
     d.topCPUProcesses = src.topCPUProcesses;
     d.volumes = src.volumes;
+    d.bluetoothState = src.bluetoothState;
+    d.bluetoothDevices = src.bluetoothDevices;
+    d.bluetoothPairedCount = src.bluetoothPairedCount;
     d.tempReadings = src.tempReadings;
     d.tempStats = src.tempStats;
     d.osVersion = src.osVersion;

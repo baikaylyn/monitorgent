@@ -261,6 +261,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _sampler.delegate = self;
     _sampler.interval = _interval;
     [_sampler start];
+    // 蓝牙：首帧采样之后再刷一次，确保读取发生在 App 已完全启动、权限就绪之后
+    [[MGBluetoothMonitor shared] start];
+    _panelView.needsDisplay = YES;
 
     // 首次先同步采一帧，避免菜单栏空白一拍
     [self samplerDidUpdate:[_sampler sampleOnce]];
@@ -270,6 +273,19 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [self setAutostartEnabled:YES];
+        });
+    }
+
+    if (getenv("MG_DEBUG_PAGE")) {
+        int pg = atoi(getenv("MG_DEBUG_PAGE"));
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelfInit) self = weakSelfInit;
+            if (!self) return;
+            self->_panelView.page = (MGPage)pg;
+            if (self->_popover.isShown) [self togglePopover];
+            [self togglePopover];
+            [self resizePanelToFit];
         });
     }
 

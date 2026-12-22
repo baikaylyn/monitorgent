@@ -33,16 +33,68 @@ static NSColor *MGBatteryTint(int pct) {
     return MGAccentBatt();
 }
 
-static void MGDrawMiniBattery(NSRect r, int pct) {
-    NSBezierPath *shell = [NSBezierPath bezierPathWithRoundedRect:r xRadius:2.5 yRadius:2.5];
-    [[[NSColor whiteColor] colorWithAlphaComponent:0.24] setStroke];
+static void MGDrawBatteryGlyph(NSRect r, int pct, NSColor *tint) {
+    // 电池壳 + 右侧小凸点 + 内部按比例填充
+    NSBezierPath *shell = [NSBezierPath bezierPathWithRoundedRect:r xRadius:2.6 yRadius:2.6];
+    [[tint colorWithAlphaComponent:0.55] setStroke];
     shell.lineWidth = 1.0;
     [shell stroke];
+    NSRect nub = NSMakeRect(NSMaxX(r) + 1.0, NSMidY(r) - 2.0, 1.6, 4.0);
+    [[tint colorWithAlphaComponent:0.55] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:nub xRadius:0.8 yRadius:0.8] fill];
     NSRect in = NSInsetRect(r, 2.0, 2.0);
     double frac = MIN(100.0, MAX(0.0, (double)pct)) / 100.0;
     in.size.width = MAX(1.0, in.size.width * frac);
-    [MGBatteryTint(pct) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:in xRadius:1.3 yRadius:1.3] fill];
+    [tint setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:in xRadius:1.4 yRadius:1.4] fill];
+}
+
+/// 单电量胶囊：柔和底色 + 细描边 + 迷你电量图标 + 百分比
+static void MGDrawBatteryPill(NSRect pill, int pct) {
+    NSColor *tint = MGBatteryTint(pct);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:pill
+                                                       xRadius:pill.size.height / 2.0
+                                                       yRadius:pill.size.height / 2.0];
+    [[tint colorWithAlphaComponent:0.13] setFill];
+    [bg fill];
+    [[tint colorWithAlphaComponent:0.32] setStroke];
+    bg.lineWidth = 1.0;
+    [bg stroke];
+    MGDrawBatteryGlyph(NSMakeRect(NSMinX(pill) + 7.0, NSMidY(pill) - 4.5, 19.0, 9.0), pct, tint);
+    NSString *txt = [NSString stringWithFormat:@"%d%%", pct];
+    MGDrawText(txt, NSMakeRect(NSMinX(pill) + 30.0, NSMidY(pill) - 7.0,
+                               pill.size.width - 30.0 - 7.0, 14.0),
+               9.2, tint, NSFontWeightSemibold, NSTextAlignmentRight, YES);
+}
+
+/// 多电芯小胶囊：每个声部一枚（左/右/仓），各自按电量着色
+static void MGDrawBatteryChip(NSRect chip, NSString *text, int pct) {
+    NSColor *tint = MGBatteryTint(pct);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:chip
+                                                       xRadius:chip.size.height / 2.0
+                                                       yRadius:chip.size.height / 2.0];
+    [[tint colorWithAlphaComponent:0.12] setFill];
+    [bg fill];
+    [[tint colorWithAlphaComponent:0.30] setStroke];
+    bg.lineWidth = 1.0;
+    [bg stroke];
+    MGDrawText(text, NSInsetRect(chip, 0, 3.2), 8.6, tint, NSFontWeightSemibold,
+               NSTextAlignmentCenter, YES);
+}
+
+/// 未上报电量：淡灰胶囊占位，保持整列视觉对齐
+static void MGDrawBatteryUnknownPill(NSRect pill) {
+    NSColor *tint = MGSecondary();
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:pill
+                                                       xRadius:pill.size.height / 2.0
+                                                       yRadius:pill.size.height / 2.0];
+    [[tint colorWithAlphaComponent:0.08] setFill];
+    [bg fill];
+    [[tint colorWithAlphaComponent:0.20] setStroke];
+    bg.lineWidth = 1.0;
+    [bg stroke];
+    MGDrawText(@"电量 —", NSInsetRect(pill, 0, 3.2), 8.8, MGSecondary(), NSFontWeightRegular,
+               NSTextAlignmentCenter, NO);
 }
 
 - (CGFloat)layoutIOAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
@@ -324,76 +376,89 @@ static void MGDrawMiniBattery(NSRect r, int pct) {
                 CGFloat ry = cy + btRowH * (CGFloat)i;
                 if (!draw) continue;
 
-                NSColor *iconColor = MGAccentPower();
-                NSImage *sym = MGIOSymbol(d.symbol, 13.0, NSFontWeightMedium, iconColor);
+                // 电量数据：多电芯拆成 左/右/仓，单电量走主胶囊
+                NSMutableArray<NSArray *> *parts = [NSMutableArray array];
+                if (d.batteryLeft > 0) [parts addObject:@[@"左", @(d.batteryLeft)]];
+                if (d.batteryRight > 0) [parts addObject:@[@"右", @(d.batteryRight)]];
+                if (d.batteryCase > 0) [parts addObject:@[@"仓", @(d.batteryCase)]];
+                int mainPct = (!parts.count && d.batteryCombined > 0) ? d.batteryCombined : -1;
+                int minPct = 100;
+                for (NSArray *pt in parts) minPct = MIN(minPct, [pt[1] intValue]);
+                if (mainPct > 0) minPct = MIN(minPct, mainPct);
+                BOOL known = (parts.count > 0 || mainPct > 0);
+                BOOL low = known && minPct <= 20;
+
+                // 图标徽章：圆角小底 + 设备符号；低电量时整块转红提醒
+                NSColor *accent = low ? MGAccentDanger() : MGAccentPower();
+                NSRect badge = NSMakeRect(x0 + kMGCardPad, ry + (btRowH - 22.0) / 2.0, 22.0, 22.0);
+                NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badge xRadius:7.0 yRadius:7.0];
+                [[accent colorWithAlphaComponent:0.13] setFill];
+                [badgePath fill];
+                [[accent colorWithAlphaComponent:0.18] setStroke];
+                badgePath.lineWidth = 1.0;
+                [badgePath stroke];
+                NSImage *sym = MGIOSymbol(d.symbol, 12.0, NSFontWeightMedium, accent);
                 if (sym) {
                     NSSize is = sym.size;
-                    [sym drawInRect:NSMakeRect(x0 + kMGCardPad, ry + btRowH / 2 - is.height / 2,
+                    [sym drawInRect:NSMakeRect(NSMidX(badge) - is.width / 2.0,
+                                               NSMidY(badge) - is.height / 2.0,
                                                is.width, is.height)
                            fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
                             fraction:1.0 respectFlipped:YES hints:nil];
                 }
 
-                // 电量：单值画「药丸条 + 百分比」；多电芯（左/右/仓）一行紧凑文字
-                NSMutableArray<NSString *> *parts = [NSMutableArray array];
-                int mainPct = -1;
-                int minPct = 101;
-                if (d.batteryLeft > 0) {
-                    [parts addObject:[NSString stringWithFormat:@"左%d", d.batteryLeft]];
-                    minPct = MIN(minPct, d.batteryLeft);
-                }
-                if (d.batteryRight > 0) {
-                    [parts addObject:[NSString stringWithFormat:@"右%d", d.batteryRight]];
-                    minPct = MIN(minPct, d.batteryRight);
-                }
-                if (d.batteryCase > 0) {
-                    [parts addObject:[NSString stringWithFormat:@"仓%d", d.batteryCase]];
-                    minPct = MIN(minPct, d.batteryCase);
-                }
-                if (!parts.count && d.batteryCombined > 0) {
-                    mainPct = d.batteryCombined;
-                    minPct = mainPct;
-                }
-
-                CGFloat nameRight = x0 + cw - kMGCardPad - 34;
+                // 右侧电量区：统一右对齐到卡片内边距
+                CGFloat rightEdge = x0 + cw - kMGCardPad;
+                CGFloat nameRight = rightEdge - 70.0;
                 if (parts.count >= 2) {
-                    NSString *txt = [parts componentsJoinedByString:@" "];
-                    CGFloat tw = 150;
-                    NSColor *bc = minPct <= 20 ? MGAccentDanger()
-                               : (minPct <= 40 ? MGAccentWarm() : MGAccentBatt());
-                    MGDrawText(txt, NSMakeRect(x0 + cw - kMGCardPad - tw, ry + 10, tw, 16), 9.5,
-                               bc, NSFontWeightMedium, NSTextAlignmentRight, YES);
-                    nameRight = x0 + cw - kMGCardPad - tw - 6;
-                } else if (mainPct > 0 || parts.count == 1) {
-                    NSString *pctText = nil;
-                    if (parts.count == 1) {
-                        pctText = parts[0];   // 例如「左90」
-                        minPct = MIN(minPct, 100);
-                    } else {
-                        pctText = [NSString stringWithFormat:@"%d%%", mainPct];
+                    const CGFloat chipH = 20.0, chipGap = 4.0, chipPad = 12.0;
+                    NSMutableArray<NSNumber *> *widths = [NSMutableArray array];
+                    CGFloat totalW = 0;
+                    for (NSArray *pt in parts) {
+                        NSString *txt = [NSString stringWithFormat:@"%@ %d", pt[0], [pt[1] intValue]];
+                        CGFloat w = ceil(MGTextWidth(txt, 8.6, NSFontWeightSemibold, YES)) + chipPad;
+                        w = MAX(34.0, w);
+                        [widths addObject:@(w)];
+                        totalW += w;
                     }
-                    MGDrawText(pctText, NSMakeRect(x0 + cw - kMGCardPad - 44, ry + 10, 44, 16),
-                               9.5, mainPct > 0 ? MGBatteryTint(mainPct) : secondary,
-                               NSFontWeightMedium, NSTextAlignmentRight, YES);
-                    if (mainPct > 0) {
-                        MGDrawMiniBattery(NSMakeRect(x0 + cw - kMGCardPad - 44 - 30, ry + 12, 25, 11),
-                                          mainPct);
+                    totalW += chipGap * (CGFloat)(parts.count - 1);
+                    CGFloat sx = rightEdge - totalW;
+                    nameRight = sx - 8.0;
+                    for (NSUInteger k = 0; k < parts.count; k++) {
+                        NSArray *pt = parts[k];
+                        CGFloat w = widths[k].doubleValue;
+                        NSString *txt = [NSString stringWithFormat:@"%@ %d", pt[0], [pt[1] intValue]];
+                        MGDrawBatteryChip(NSMakeRect(sx, ry + (btRowH - chipH) / 2.0, w, chipH),
+                                          txt, [pt[1] intValue]);
+                        sx += w + chipGap;
                     }
-                    nameRight = x0 + cw - kMGCardPad - 44 - 30 - 8;
+                } else if (parts.count == 1) {
+                    NSArray *pt = parts[0];
+                    NSString *txt = [NSString stringWithFormat:@"%@ %d", pt[0], [pt[1] intValue]];
+                    CGFloat w = MAX(40.0, ceil(MGTextWidth(txt, 8.6, NSFontWeightSemibold, YES)) + 14.0);
+                    MGDrawBatteryChip(NSMakeRect(rightEdge - w, ry + (btRowH - 20.0) / 2.0, w, 20.0),
+                                      txt, [pt[1] intValue]);
+                    nameRight = rightEdge - w - 8.0;
+                } else if (mainPct > 0) {
+                    const CGFloat pillW = 66.0, pillH = 20.0;
+                    MGDrawBatteryPill(NSMakeRect(rightEdge - pillW, ry + (btRowH - pillH) / 2.0,
+                                                 pillW, pillH), mainPct);
+                    nameRight = rightEdge - pillW - 8.0;
                 } else {
-                    MGDrawText(@"电量 —", NSMakeRect(x0 + cw - kMGCardPad - 60, ry + 10, 60, 16),
-                               9.0, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
-                    nameRight = x0 + cw - kMGCardPad - 60 - 8;
+                    const CGFloat pillW = 62.0, pillH = 20.0;
+                    MGDrawBatteryUnknownPill(NSMakeRect(rightEdge - pillW, ry + (btRowH - pillH) / 2.0,
+                                                        pillW, pillH));
+                    nameRight = rightEdge - pillW - 8.0;
                 }
 
-                CGFloat nameX = x0 + kMGCardPad + 20;
-                MGDrawText(d.name, NSMakeRect(nameX, ry + 4, MAX(30, nameRight - nameX), 15),
+                CGFloat nameX = x0 + kMGCardPad + 22.0 + 8.0;
+                MGDrawText(d.name, NSMakeRect(nameX, ry + 4.0, MAX(30.0, nameRight - nameX), 15.0),
                            10.5, [NSColor labelColor], NSFontWeightMedium, NSTextAlignmentLeft, NO);
                 MGDrawText(d.kind.length ? d.kind : @"蓝牙设备",
-                           NSMakeRect(nameX, ry + 20, MAX(30, nameRight - nameX), 12),
-                           8.5, tertiary, NSFontWeightRegular, NSTextAlignmentLeft, NO);
+                           NSMakeRect(nameX, ry + 20.0, MAX(30.0, nameRight - nameX), 12.0),
+                           8.5, low ? MGBatteryTint(minPct) : tertiary, NSFontWeightRegular,
+                           NSTextAlignmentLeft, NO);
             }
-
             y = cardTop + cardH + kMGGap;
         }
     }

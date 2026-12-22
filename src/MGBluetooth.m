@@ -18,6 +18,7 @@
     BOOL _started;
     BOOL _loaded;
     NSTimer *_timer;
+    NSMutableSet<NSString *> *_lowAlerted;   // 本轮低电量已提醒过的设备（地址）
 }
 
 + (instancetype)shared {
@@ -33,6 +34,7 @@
         _devices = @[];
         _state = MGBluetoothStateUnknown;
         _pairedCount = 0;
+        _lowAlerted = [NSMutableSet set];
     }
     return self;
 }
@@ -170,11 +172,85 @@ static void MGBTLog(NSString *fmt, ...) {
     _pairedCount = (NSInteger)paired.count;
     _devices = [connected copy];
     _loaded = YES;
+    [self evaluateLowBattery:connected];
     MGBTLog(@"done state=%ld connected=%lu", (long)_state, (unsigned long)_devices.count);
     } @catch (NSException *ex) {
         MGBTLog(@"exception %@", ex);
         _state = MGBluetoothStateUnknown;
         _loaded = YES;
+    }
+}
+
+
+#pragma mark - 低电量提醒
+
+/// 低电量阈值：≤20% 提醒；回充到 >25% 才重新布防，避免在阈值附近反复弹窗
+static const int kMGBTLowBatteryThreshold = 20;
+static const int kMGBTLowBatteryRearm = 25;
+
+- (void)evaluateLowBattery:(NSArray<MGBluetoothDevice *> *)devices {
+    NSMutableSet<NSString *> *present = [NSMutableSet set];
+    for (MGBluetoothDevice *d in devices) {
+        NSString *key = d.address.length ? d.address : (d.name ?: @"");
+        if (!key.length) continue;
+        [present addObject:key];
+
+        NSMutableArray<NSString *> *lowParts = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *allPcts = [NSMutableArray array];
+        if (d.batteryLeft > 0) {
+            [allPcts addObject:@(d.batteryLeft)];
+            if (d.batteryLeft <= kMGBTLowBatteryThreshold)
+                [lowParts addObject:[NSString stringWithFormat:@"左 %d%%", d.batteryLeft]];
+        }
+        if (d.batteryRight > 0) {
+            [allPcts addObject:@(d.batteryRight)];
+            if (d.batteryRight <= kMGBTLowBatteryThreshold)
+                [lowParts addObject:[NSString stringWithFormat:@"右 %d%%", d.batteryRight]];
+        }
+        if (d.batteryCase > 0) {
+            [allPcts addObject:@(d.batteryCase)];
+            if (d.batteryCase <= kMGBTLowBatteryThreshold)
+                [lowParts addObject:[NSString stringWithFormat:@"仓 %d%%", d.batteryCase]];
+        }
+        if (!allPcts.count && d.batteryCombined > 0) {
+            [allPcts addObject:@(d.batteryCombined)];
+            if (d.batteryCombined <= kMGBTLowBatteryThreshold)
+                [lowParts addObject:[NSString stringWithFormat:@"电量仅剩 %d%%", d.batteryCombined]];
+        }
+
+        if (lowParts.count) {
+            void (^cb)(MGBluetoothDevice *, NSString *, int) = self.onLowBatteryAlert;
+            if (!cb) continue;   // 还没有接 UI（如采样器先启动）时不要提前记成已提醒
+            if ([_lowAlerted containsObject:key]) continue;
+            [_lowAlerted addObject:key];
+            int minPct = 100;
+            for (NSNumber *n in allPcts) minPct = MIN(minPct, n.intValue);
+            NSString *detail;
+            if (lowParts.count == 1) {
+                NSString *p = lowParts[0];
+                detail = [p hasPrefix:@"电量"] ? [p stringByAppendingString:@"，请及时充电"]
+                                               : [NSString stringWithFormat:@"%@ 电量偏低，请及时充电", p];
+            } else {
+                detail = [NSString stringWithFormat:@"%@ 电量偏低，请及时充电",
+                          [lowParts componentsJoinedByString:@" · "]];
+            }
+            MGBTLog(@"low battery %@: %@", d.name, detail);
+            MGBluetoothDevice *copy = [[MGBluetoothDevice alloc] init];
+            copy.name = d.name; copy.address = d.address; copy.kind = d.kind;
+            copy.symbol = d.symbol; copy.connected = d.connected;
+            copy.batteryCombined = d.batteryCombined; copy.batteryLeft = d.batteryLeft;
+            copy.batteryRight = d.batteryRight; copy.batteryCase = d.batteryCase;
+            if ([NSThread isMainThread]) cb(copy, detail, minPct);
+            else dispatch_async(dispatch_get_main_queue(), ^{ cb(copy, detail, minPct); });
+        } else if (allPcts.count) {
+            int minPct = 100;
+            for (NSNumber *n in allPcts) minPct = MIN(minPct, n.intValue);
+            if (minPct > kMGBTLowBatteryRearm) [_lowAlerted removeObject:key];
+        }
+    }
+    // 已断开的设备移出布防表：下次重新连上若仍低电量会再次提醒
+    for (NSString *key in _lowAlerted.allObjects) {
+        if (![present containsObject:key]) [_lowAlerted removeObject:key];
     }
 }
 

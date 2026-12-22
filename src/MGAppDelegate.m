@@ -10,6 +10,8 @@
 #import "MGUpdate.h"
 #import "MGFanControl.h"
 #import "MGAnomalyToast.h"
+#import "MGLowBatteryToast.h"
+#import <UserNotifications/UserNotifications.h>
 #import "MGMenuPanel.h"
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
@@ -120,6 +122,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     // 后台异常程序检测
     MGProcWatch *_procWatch;
     MGAnomalyToast *_anomalyToast;
+    MGLowBatteryToast *_battToast;
     NSMutableArray<NSArray<NSNumber *> *> *_tempTrail;   // (t, °C) 近 5 分钟，算整机升温
 
     MGStatusMode _mode;
@@ -233,6 +236,17 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _alerts = [[MGAlerts alloc] init];
     _procWatch = [[MGProcWatch alloc] init];
     _anomalyToast = [[MGAnomalyToast alloc] init];
+    _battToast = [[MGLowBatteryToast alloc] init];
+    if (getenv("MG_LOW_BATTERY_DEMO")) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            MGBluetoothDevice *demo = [[MGBluetoothDevice alloc] init];
+            demo.name = @"QingLong 4.0 Ultra 8K";
+            demo.address = @"demo";
+            demo.batteryCombined = 15;
+            [self handleLowBatteryAlert:demo detail:@"电量仅剩 15%，请及时充电" pct:15];
+        });
+    }
 
     // 开发/预览钩子：--toast-demo 三秒后直接弹一次示例卡片，便于不制造真异常也能看位置与样式
     if (getenv("MG_TOAST_DEMO")) {
@@ -262,7 +276,12 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _sampler.interval = _interval;
     [_sampler start];
     // 蓝牙：首帧采样之后再刷一次，确保读取发生在 App 已完全启动、权限就绪之后
-    [[MGBluetoothMonitor shared] start];
+    MGBluetoothMonitor *btMon = [MGBluetoothMonitor shared];
+    __weak typeof(self) weakSelfBT = self;
+    btMon.onLowBatteryAlert = ^(MGBluetoothDevice *device, NSString *detail, int pct) {
+        [weakSelfBT handleLowBatteryAlert:device detail:detail pct:pct];
+    };
+    [btMon start];
     _panelView.needsDisplay = YES;
 
     // 首次先同步采一帧，避免菜单栏空白一拍
@@ -2005,6 +2024,46 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     _sampler.interval = _interval;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
+}
+
+- (void)openIOPage:(id)sender {
+    _panelView.page = MGPageIO;
+    if (!_popover.isShown) {
+        [self togglePopover];
+    } else {
+        [self resizePanelToFit];
+    }
+}
+
+/// 蓝牙设备电量低：菜单栏下方弹卡片 +（允许通知时）系统通知中心提醒充电
+- (void)handleLowBatteryAlert:(MGBluetoothDevice *)device detail:(NSString *)detail pct:(int)pct {
+    NSString *name = device.name.length ? device.name : @"蓝牙设备";
+    __weak typeof(self) weakSelf = self;
+    [_battToast showWithDeviceName:name detail:detail pct:pct
+                        anchorView:_statusItem.button
+                            onOpen:^{ [weakSelf openIOPage:nil]; }];
+
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier;
+    NSString *exe = [[NSBundle mainBundle] executablePath] ?: @"";
+    if (!bid.length || ![exe containsString:@".app/"]) return;
+
+    UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+    content.title = [NSString stringWithFormat:@"%@ 电量低", name];
+    content.body = detail;
+    content.sound = [UNNotificationSound defaultSound];
+    NSString *ident = [NSString stringWithFormat:@"mg-battery-%@-%.0f",
+                       device.address.length ? device.address : name,
+                       [NSDate timeIntervalSinceReferenceDate]];
+    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident
+                                                                     content:content trigger:nil];
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+                          completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted) return;
+        [center addNotificationRequest:req withCompletionHandler:^(NSError *err) {
+            if (err) NSLog(@"[MG] 低电量通知投递失败：%@", err.localizedDescription);
+        }];
+    }];
 }
 
 - (void)openHistoryPage:(id)sender {

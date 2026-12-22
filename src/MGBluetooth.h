@@ -40,6 +40,10 @@ typedef NS_ENUM(NSInteger, MGBluetoothState) {
 @property (nonatomic, readonly) NSInteger pairedCount;
 @property (nonatomic, readonly) BOOL loaded;
 
+/// 已连接设备电量低（≤20%，回充到 >25% 或断开重连后重新布防）时回调；仅在主线程触发
+@property (nonatomic, copy, nullable) void (^onLowBatteryAlert)(MGBluetoothDevice *device,
+                                                               NSString *detail, int pct);
+
 /// 启动 5 秒周期的后台刷新（首次会同步读一次）
 - (void)start;
 - (void)refreshNow;

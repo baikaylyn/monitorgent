@@ -9,6 +9,7 @@
 #import "MGSelfTest.h"
 #import "MGStatusIcon.h"
 #import "MGMenuPanel.h"
+#import "MGLowBatteryToast.h"
 #include <string.h>
 
 static MGAppDelegate *gDelegate = nil;
@@ -30,6 +31,19 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
             if (strcmp(argv[i], "--update-check") == 0) return MGUpdateCheckCLI();
             if (strcmp(argv[i], "--bt-probe") == 0) return MGBluetoothProbeCLI();
+            if (strcmp(argv[i], "--render-battery-toast") == 0 && i + 1 < argc) {
+                BOOL dark = !(i + 2 < argc && strcmp(argv[i + 2], "light") == 0);
+                NSImage *img = [MGLowBatteryToast renderImageWithDeviceName:@"QingLong 4.0 Ultra 8K"
+                                                                     detail:@"电量仅剩 15%，请及时充电"
+                                                                        pct:15
+                                                                       dark:dark];
+                NSData *tiff = [img TIFFRepresentation];
+                NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+                NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                BOOL ok = [png writeToFile:[NSString stringWithUTF8String:argv[i + 1]] atomically:YES];
+                printf("低电量弹窗已渲染: %s (%s)\n", argv[i + 1], ok ? "ok" : "fail");
+                return ok ? 0 : 1;
+            }
             if (strcmp(argv[i], "--fan-probe") == 0) {
                 return MGFanProbeCLI((i + 1 < argc) ? atoi(argv[i + 1]) : 10);
             }

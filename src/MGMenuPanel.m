@@ -100,6 +100,7 @@ static NSImage *MGSymbolImage(NSString *name, CGFloat pt, NSFontWeight weight, N
 // 自定义属性改完都要重绘；否则在面板打开期间原地刷新（例如检查更新结果）不会立刻反映到界面
 - (void)setTitle:(NSString *)title { if (_title != title) { _title = [title copy]; [self setNeedsDisplay:YES]; } }
 - (void)setSymbol:(NSString *)symbol { if (_symbol != symbol) { _symbol = [symbol copy]; [self setNeedsDisplay:YES]; } }
+- (void)setSymbolColor:(NSColor *)symbolColor { if (_symbolColor != symbolColor) { _symbolColor = [symbolColor copy]; [self setNeedsDisplay:YES]; } }
 - (void)setDetail:(NSString *)detail { if (_detail != detail) { _detail = [detail copy]; [self setNeedsDisplay:YES]; } }
 - (void)setDetailTone:(NSInteger)tone { if (_detailTone != tone) { _detailTone = tone; [self setNeedsDisplay:YES]; } }
 - (void)setEnabled:(BOOL)enabled { if (_enabled != enabled) { _enabled = enabled; [self setNeedsDisplay:YES]; } }
@@ -167,7 +168,8 @@ static NSImage *MGSymbolImage(NSString *name, CGFloat pt, NSFontWeight weight, N
 
     CGFloat titleX = 18;
     if (self.symbol.length) {
-        NSImage *icon = MGSymbolImage(self.symbol, 12.5, NSFontWeightMedium, iconColor);
+        NSImage *icon = MGSymbolImage(self.symbol, 12.5, NSFontWeightMedium,
+                                      self.symbolColor ?: iconColor);
         if (icon) {
             NSSize is = icon.size;
             [icon drawInRect:NSMakeRect(16, NSMidY(b) - is.height / 2, is.width, is.height)

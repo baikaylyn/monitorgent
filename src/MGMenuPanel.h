@@ -24,6 +24,7 @@ int MGRenderMenuMockToPNG(const char *path, int kind);
 @interface MGMenuRowView : NSView
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *symbol;
+@property (nonatomic, copy, nullable) NSColor *symbolColor;   // 可选：给图标单独上色（颜色预设用）
 @property (nonatomic, copy) NSString *detail;
 @property (nonatomic, assign) BOOL enabled;
 @property (nonatomic, assign) BOOL destructive;   // 退出这种：悬停时走橙红

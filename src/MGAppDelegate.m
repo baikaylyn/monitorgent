@@ -22,6 +22,10 @@ static NSString *const kMGExtraKey    = @"MGStatusExtra";     // 旧版单选项
 static NSString *const kMGExtraMaskKey = @"MGStatusExtrasMask"; // 可多选副读数位掩码（bit = 1 << (extra-1)）
 static const int kMGMaxStatusExtras = 4;                        // 菜单栏最多同时显示的附加项数
 static NSString *const kMGIntervalKey = @"MGRefreshInterval";
+static NSString *const kMGIconColorCustomKey = @"MGStatusIconColorCustom";
+static NSString *const kMGIconColorValueKey  = @"MGStatusIconColorValue";
+static NSString *const kMGTextColorCustomKey = @"MGStatusTextColorCustom";
+static NSString *const kMGTextColorValueKey  = @"MGStatusTextColorValue";
 
 typedef NS_ENUM(NSInteger, MGAppearance) {
     MGAppearanceSystem = 0,
@@ -69,6 +73,75 @@ static int MGPopCount(NSInteger v) {
     int n = 0; while (v) { n += (int)(v & 1); v >>= 1; } return n;
 }
 
+#pragma mark - 菜单栏自定义颜色
+
+static void MGGetSRGB(NSColor *color, CGFloat *r, CGFloat *g, CGFloat *b, CGFloat *a) {
+    *r = *g = *b = *a = 1.0;
+    NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] ?: color;
+    if (c) [c getRed:r green:g blue:b alpha:a];
+}
+
+static NSDictionary *MGColorStoreDict(NSColor *color) {
+    if (!color) return nil;
+    CGFloat r, g, b, a;
+    MGGetSRGB(color, &r, &g, &b, &a);
+    return @{@"r": @(r), @"g": @(g), @"b": @(b), @"a": @(a)};
+}
+
+static NSColor *MGColorFromStoreDict(id obj) {
+    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *d = obj;
+    if (![d[@"r"] isKindOfClass:[NSNumber class]] || ![d[@"g"] isKindOfClass:[NSNumber class]] ||
+        ![d[@"b"] isKindOfClass:[NSNumber class]]) return nil;
+    CGFloat a = [d[@"a"] isKindOfClass:[NSNumber class]] ? [d[@"a"] doubleValue] : 1.0;
+    return [NSColor colorWithSRGBRed:[d[@"r"] doubleValue] green:[d[@"g"] doubleValue]
+                                 blue:[d[@"b"] doubleValue] alpha:MAX(0.0, MIN(1.0, a))];
+}
+
+static BOOL MGColorsClose(NSColor *a, NSColor *b) {
+    if (!a || !b) return NO;
+    CGFloat r1, g1, b1, a1, r2, g2, b2, a2;
+    MGGetSRGB(a, &r1, &g1, &b1, &a1);
+    MGGetSRGB(b, &r2, &g2, &b2, &a2);
+    return fabs(r1 - r2) < 0.015 && fabs(g1 - g2) < 0.015 &&
+           fabs(b1 - b2) < 0.015 && fabs(a1 - a2) < 0.015;
+}
+
+static NSString *MGColorHexString(NSColor *color) {
+    if (!color) return nil;
+    CGFloat r, g, b, a;
+    MGGetSRGB(color, &r, &g, &b, &a);
+    return [NSString stringWithFormat:@"#%02X%02X%02X",
+            (int)lround(MAX(0.0, MIN(1.0, r)) * 255.0),
+            (int)lround(MAX(0.0, MIN(1.0, g)) * 255.0),
+            (int)lround(MAX(0.0, MIN(1.0, b)) * 255.0)];
+}
+
+static NSArray<NSDictionary *> *MGColorPresets(void) {
+    return @[
+        @{@"title": @"白色", @"color": [NSColor colorWithSRGBRed:1.00 green:1.00 blue:1.00 alpha:1.0]},
+        @{@"title": @"黑色", @"color": [NSColor colorWithSRGBRed:0.08 green:0.08 blue:0.09 alpha:1.0]},
+        @{@"title": @"蓝色", @"color": [NSColor colorWithSRGBRed:0.36 green:0.55 blue:1.00 alpha:1.0]},
+        @{@"title": @"绿色", @"color": [NSColor colorWithSRGBRed:0.20 green:0.78 blue:0.35 alpha:1.0]},
+        @{@"title": @"橙色", @"color": [NSColor colorWithSRGBRed:1.00 green:0.62 blue:0.04 alpha:1.0]},
+        @{@"title": @"红色", @"color": [NSColor colorWithSRGBRed:1.00 green:0.27 blue:0.23 alpha:1.0]},
+        @{@"title": @"紫色", @"color": [NSColor colorWithSRGBRed:0.75 green:0.36 blue:0.95 alpha:1.0]},
+        @{@"title": @"粉色", @"color": [NSColor colorWithSRGBRed:1.00 green:0.45 blue:0.70 alpha:1.0]},
+    ];
+}
+
+static NSString *MGColorPresetName(NSColor *color) {
+    if (!color) return nil;
+    for (NSDictionary *p in MGColorPresets()) {
+        if (MGColorsClose(color, p[@"color"])) return p[@"title"];
+    }
+    return nil;
+}
+
+static NSString *MGColorLabel(NSColor *color) {
+    return MGColorPresetName(color) ?: (MGColorHexString(color) ?: @"自定义");
+}
+
 static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
 static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
 static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心
@@ -94,6 +167,13 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     NSPanel *_menuFlyout;
     NSInteger _menuFlyoutKind;
     __weak MGMenuRowView *_btAlertSummaryRow;   // 右键主面板的「蓝牙电量提醒」行，改设置后就地更新摘要
+    __weak MGMenuRowView *_iconColorSummaryRow;
+    __weak MGMenuRowView *_textColorSummaryRow;
+    BOOL _iconColorCustom;
+    BOOL _textColorCustom;
+    NSColor *_iconColor;
+    NSColor *_textColor;
+    BOOL _colorPanelIsIcon;
     id _menuGlobalMonitor;
     id _menuLocalMonitor;
 
@@ -201,6 +281,12 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _iconStyle = (MGGaugeStyle)[defaults integerForKey:kMGIconStyleKey];
     _interval = [defaults doubleForKey:kMGIntervalKey];
     if (_interval < 0.5) _interval = 1.0;
+    _iconColorCustom = [defaults boolForKey:kMGIconColorCustomKey];
+    _iconColor = MGColorFromStoreDict([defaults objectForKey:kMGIconColorValueKey]);
+    if (_iconColorCustom && !_iconColor) _iconColorCustom = NO;
+    _textColorCustom = [defaults boolForKey:kMGTextColorCustomKey];
+    _textColor = MGColorFromStoreDict([defaults objectForKey:kMGTextColorValueKey]);
+    if (_textColorCustom && !_textColor) _textColorCustom = NO;
 
     // 面板要显示哪几页：用户关掉过的都记在 kMGHiddenPagesKey 里
     _hiddenPages = [NSMutableSet set];
@@ -1115,9 +1201,12 @@ static const CGFloat kMGStatusIconSize = 16;
     }
 
     // 胶囊 + 主读数 + 多个副读数（温度计/纯文字混排）—— 全部画进一张图
-    NSImage *img = MGStatusCompositeImageMulti(ringFrac, level, ringText, extras,
-                                               kMGStatusIconSize, scale, menuDark,
-                                               [self statusBadge], _iconStyle);
+    NSColor *customIconColor = _iconColorCustom ? _iconColor : nil;
+    NSColor *customTextColor = _textColorCustom ? _textColor : nil;
+    NSImage *img = MGStatusCompositeImageMultiColors(ringFrac, level, ringText, extras,
+                                                     kMGStatusIconSize, scale, menuDark,
+                                                     [self statusBadge], _iconStyle,
+                                                     customIconColor, customTextColor);
     NSMutableArray *desc = [NSMutableArray array];
     [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];
@@ -1463,6 +1552,79 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     return [NSString stringWithFormat:@"%@ 等 %lu 项", names[0], (unsigned long)names.count];
 }
 
+#pragma mark - 菜单栏颜色设置
+
+- (NSString *)iconColorSummaryDetail {
+    return _iconColorCustom ? MGColorLabel(_iconColor) : @"跟随状态";
+}
+
+- (NSString *)textColorSummaryDetail {
+    return _textColorCustom ? MGColorLabel(_textColor) : @"跟随系统";
+}
+
+- (NSColor *)defaultMenuTextColor {
+    NSString *appMatch = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+                          @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    BOOL dark = [appMatch isEqualToString:NSAppearanceNameDarkAqua];
+    return dark ? [NSColor colorWithWhite:0.96 alpha:1.0]
+                : [NSColor colorWithWhite:0.12 alpha:1.0];
+}
+
+- (void)saveStatusColors {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setBool:_iconColorCustom forKey:kMGIconColorCustomKey];
+    [d setBool:_textColorCustom forKey:kMGTextColorCustomKey];
+    if (_iconColor) [d setObject:MGColorStoreDict(_iconColor) forKey:kMGIconColorValueKey];
+    if (_textColor) [d setObject:MGColorStoreDict(_textColor) forKey:kMGTextColorValueKey];
+}
+
+- (void)applyStatusColors {
+    if (_lastSnapshot) [self updateStatusTitle:_lastSnapshot];
+    MGMenuRowView *ir = _iconColorSummaryRow;
+    if (ir) ir.detail = [self iconColorSummaryDetail];
+    MGMenuRowView *tr = _textColorSummaryRow;
+    if (tr) tr.detail = [self textColorSummaryDetail];
+}
+
+- (void)setIconColorCustom:(BOOL)custom color:(NSColor *)color {
+    _iconColorCustom = custom;
+    if (color) _iconColor = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] ?: color;
+    [self saveStatusColors];
+    [self applyStatusColors];
+}
+
+- (void)setTextColorCustom:(BOOL)custom color:(NSColor *)color {
+    _textColorCustom = custom;
+    if (color) _textColor = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] ?: color;
+    [self saveStatusColors];
+    [self applyStatusColors];
+}
+
+- (void)openColorPanelForIcon:(BOOL)isIcon {
+    _colorPanelIsIcon = isIcon;
+    NSColor *current;
+    if (isIcon) {
+        current = (_iconColorCustom && _iconColor) ? _iconColor : MGPressureRingColor(1);
+    } else {
+        current = (_textColorCustom && _textColor) ? _textColor : [self defaultMenuTextColor];
+    }
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    panel.showsAlpha = NO;
+    panel.color = current;
+    panel.target = self;
+    panel.action = @selector(statusColorPanelChanged:);
+    panel.continuous = YES;
+    [NSApp activateIgnoringOtherApps:YES];
+    [panel orderFront:nil];
+}
+
+- (void)statusColorPanelChanged:(NSColorPanel *)sender {
+    NSColor *c = [sender.color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] ?: sender.color;
+    if (!c) return;
+    if (_colorPanelIsIcon) [self setIconColorCustom:YES color:c];
+    else [self setTextColorCustom:YES color:c];
+}
+
 /// 右键「蓝牙电量提醒」主行摘要
 - (NSString *)btAlertSummaryDetail {
     if (![MGBluetoothMonitor lowBatteryAlertsEnabled]) return @"已关闭";
@@ -1525,7 +1687,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     const CGFloat W = 276, pad = 12, inner = W - pad * 2;
     const CGFloat headerH = 44, sepH = 15, rowH = 32, footerH = 22, topPad = 10, botPad = 8;
     int fanCount = _lastSnapshot ? (int)_lastSnapshot.fans.count : 0;
-    NSInteger nRows = 1 + 1 + 5 + (fanCount > 0 ? 1 : 0) + 2 + 1;
+    NSInteger nRows = 1 + 1 + 7 + (fanCount > 0 ? 1 : 0) + 2 + 1;
     NSInteger nSeps = 4;
     CGFloat H = topPad + headerH + nSeps * sepH + nRows * rowH + footerH + botPad;
     NSPanel *panel = [self mgMakeMenuPanelWithWidth:W height:H];
@@ -1662,6 +1824,23 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     extraRow.hasSubmenu = YES;
     __weak MGMenuRowView *wExtraRow = extraRow;
     extraRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:4 fromRow:wExtraRow]; };
+
+    // ---- 菜单栏图标颜色 / 字体颜色（分别自定义）
+    MGMenuRowView *iconColorRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                             title:@"菜单栏图标颜色" symbol:@"circle.lefthalf.filled"
+                                            detail:[self iconColorSummaryDetail]];
+    iconColorRow.hasSubmenu = YES;
+    _iconColorSummaryRow = iconColorRow;
+    __weak MGMenuRowView *wIconColorRow = iconColorRow;
+    iconColorRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:6 fromRow:wIconColorRow]; };
+
+    MGMenuRowView *textColorRow = [self mgAddRowTo:root y:&y width:W height:rowH
+                                             title:@"菜单栏字体颜色" symbol:@"character"
+                                            detail:[self textColorSummaryDetail]];
+    textColorRow.hasSubmenu = YES;
+    _textColorSummaryRow = textColorRow;
+    __weak MGMenuRowView *wTextColorRow = textColorRow;
+    textColorRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:7 fromRow:wTextColorRow]; };
 
     // ---- 面板显示 ----
     NSString *styleTitle = (_style == MGStyleSolid) ? @"实心" : @"玻璃";
@@ -1911,6 +2090,85 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
             [s closeMenuPanel];
             [s copyHistoryCSV:nil];
         };
+    } else if (kind == 6 || kind == 7) {
+        // 菜单栏图标颜色 / 字体颜色：跟随默认 + 预设 + 系统拾色器
+        BOOL isIcon = (kind == 6);
+        BOOL custom = isIcon ? _iconColorCustom : _textColorCustom;
+        NSColor *current = isIcon ? _iconColor : _textColor;
+        NSArray<NSDictionary *> *presets = MGColorPresets();
+        addSection(isIcon ? @"图标颜色" : @"字体颜色");
+
+        __block __weak MGMenuRowView *wFollow = nil;
+        __block __weak MGMenuRowView *wCustomRow = nil;
+
+        MGMenuRowView *follow = addRow(isIcon ? @"跟随状态分色" : @"跟随系统",
+                                       @"arrow.uturn.backward", custom ? nil : @"默认");
+        follow.showCheck = YES;
+        follow.checked = !custom;
+        wFollow = follow;
+        follow.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            if (isIcon) [s setIconColorCustom:NO color:nil];
+            else [s setTextColorCustom:NO color:nil];
+            MGMenuRowView *fr = wFollow;
+            if (fr) {
+                fr.checked = YES; fr.detail = @"默认";
+                for (NSView *v in fr.superview.subviews) {
+                    if ([v isKindOfClass:[MGMenuRowView class]] &&
+                        [v.identifier hasPrefix:@"mg-color-preset-"]) {
+                        ((MGMenuRowView *)v).checked = NO;
+                    }
+                }
+            }
+            MGMenuRowView *cr = wCustomRow;
+            if (cr) { cr.checked = NO; cr.detail = nil; }
+        };
+
+        addSep();
+        addSection(@"预设颜色");
+        NSUInteger presetIdx = 0;
+        for (NSDictionary *p in presets) {
+            NSColor *col = p[@"color"];
+            NSUInteger thisIdx = presetIdx++;
+            MGMenuRowView *r = addRow(p[@"title"], @"circle.fill", nil);
+            r.symbolColor = col;
+            r.showCheck = YES;
+            r.checked = custom && MGColorsClose(current, col);
+            r.identifier = [NSString stringWithFormat:@"mg-color-preset-%lu", (unsigned long)thisIdx];
+            __weak MGMenuRowView *wRow = r;
+            r.onActivate = ^{
+                __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+                if (isIcon) [s setIconColorCustom:YES color:col];
+                else [s setTextColorCustom:YES color:col];
+                MGMenuRowView *row = wRow;
+                MGMenuRowView *fr = wFollow;
+                if (fr) { fr.checked = NO; fr.detail = nil; }
+                if (row) {
+                    for (NSView *v in row.superview.subviews) {
+                        if (![v isKindOfClass:[MGMenuRowView class]] ||
+                            ![v.identifier hasPrefix:@"mg-color-preset-"]) continue;
+                        NSUInteger i = [[v.identifier substringFromIndex:16] integerValue];
+                        ((MGMenuRowView *)v).checked =
+                            (i < presets.count && MGColorsClose(presets[i][@"color"], col));
+                    }
+                }
+                MGMenuRowView *cr = wCustomRow;
+                if (cr) { cr.checked = NO; cr.detail = MGColorHexString(col); }
+            };
+        }
+
+        addSep();
+        BOOL matchesPreset = custom && MGColorPresetName(current) != nil;
+        MGMenuRowView *customRow = addRow(@"自定义颜色…", @"paintpalette",
+                                          custom ? MGColorHexString(current) : nil);
+        customRow.showCheck = YES;
+        customRow.checked = custom && !matchesPreset;
+        wCustomRow = customRow;
+        customRow.onActivate = ^{
+            __strong typeof(weakSelf) s = weakSelf; if (!s) return;
+            [s closeMenuPanel];
+            [s openColorPanelForIcon:isIcon];
+        };
     } else if (kind == 5) {
         // 蓝牙电量提醒：开关 + 阈值预设 + 自定义 + 测试
         BOOL enabled = [MGBluetoothMonitor lowBatteryAlertsEnabled];
@@ -1945,15 +2203,19 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
             r.showCheck = YES;
             r.checked = (threshold == pct);
             [presetRows addObject:r];
-            NSArray<MGMenuRowView *> *rowsSnapshot = [presetRows copy];
-            __weak NSArray<MGMenuRowView *> *wRows = rowsSnapshot;
+            r.identifier = [NSString stringWithFormat:@"mg-bt-preset-%d", pct];
+            __weak MGMenuRowView *wRow = r;
             r.onActivate = ^{
                 __strong typeof(weakSelf) s = weakSelf; if (!s) return;
                 [s setBTAlertThreshold:pct];
-                NSUInteger i = 0;
-                for (MGMenuRowView *row in wRows) {
-                    row.checked = (i < presets.count && [presets[i] intValue] == pct);
-                    i++;
+                MGMenuRowView *row = wRow;
+                if (row) {
+                    for (NSView *v in row.superview.subviews) {
+                        if (![v isKindOfClass:[MGMenuRowView class]] ||
+                            ![v.identifier hasPrefix:@"mg-bt-preset-"]) continue;
+                        int val = [[v.identifier substringFromIndex:13] intValue];
+                        ((MGMenuRowView *)v).checked = (val == pct);
+                    }
                 }
                 MGMenuRowView *custom = wCustomRow;
                 if (custom) { custom.checked = NO; custom.detail = nil; }

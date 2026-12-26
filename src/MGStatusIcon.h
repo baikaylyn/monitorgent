@@ -78,6 +78,14 @@ NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSStrin
                                      CGFloat ringSize, CGFloat scale, BOOL dark,
                                      int badge, MGGaugeStyle gaugeStyle);
 
+/// 同上，但允许用户分别自定义菜单栏图标颜色与文字颜色；传 nil 表示跟随默认（压力/温度分色 + 深浅色自适应文字）
+NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, NSString * _Nullable ringText,
+                                           NSArray<NSDictionary *> *extras,
+                                           CGFloat ringSize, CGFloat scale, BOOL dark,
+                                           int badge, MGGaugeStyle gaugeStyle,
+                                           NSColor * _Nullable iconColor,
+                                           NSColor * _Nullable textColor);
+
 /// 温度计低/中/高对照图（自检用）
 NSImage *MGTempIconSheet(CGFloat cellH);
 

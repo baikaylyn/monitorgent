@@ -208,7 +208,8 @@ static double MGTempFillFraction(double celsius, BOOL battery) {
 }
 
 /// 在非翻转坐标系里画温度计：(x, y) 为左下角，高度 h，颜色来自 band
-static void MGDrawThermometer(NSRect box, double celsius, BOOL battery, BOOL dark) {
+static void MGDrawThermometerColored(NSRect box, double celsius, BOOL battery, BOOL dark,
+                                      NSColor * _Nullable overrideColor) {
     CGFloat h = box.size.height;
     CGFloat cx = NSMidX(box);
 
@@ -225,7 +226,7 @@ static void MGDrawThermometer(NSRect box, double celsius, BOOL battery, BOOL dar
     // 轮廓线宽：上限压到 h*5.2%，否则白边会把细管吞掉、整体糊成一个白胶囊
     CGFloat lw = MAX(0.75, h * 0.052);
 
-    NSColor *band = MGTempBandColor(celsius, battery);
+    NSColor *band = overrideColor ?: MGTempBandColor(celsius, battery);
 
     // 玻璃外壳：深色菜单栏用白轮廓，浅色菜单栏用深灰轮廓，保证两种背景都看得清
     NSColor *outline = dark ? [NSColor colorWithWhite:1.0 alpha:0.92]
@@ -260,7 +261,7 @@ static void MGDrawThermometer(NSRect box, double celsius, BOOL battery, BOOL dar
     double f = MGTempFillFraction(celsius, battery);
     if (isnan(celsius)) {
         f = 0.42;
-        band = MGTempBandColor(NAN, battery);
+        band = overrideColor ?: MGTempBandColor(NAN, battery);
     }
     CGFloat colMaxTop = tubeTop - capR * 2.4;
     CGFloat liquidH = MAX(0.0, (colMaxTop - bulbCy) * f);
@@ -293,6 +294,10 @@ static void MGDrawThermometer(NSRect box, double celsius, BOOL battery, BOOL dar
                         NSMakeRect(hx - hiR, hy - hiR, hiR * 2, hiR * 2)];
     [[NSColor colorWithWhite:1.0 alpha:0.5] setFill];
     [hi fill];
+}
+
+static void MGDrawThermometer(NSRect box, double celsius, BOOL battery, BOOL dark) {
+    MGDrawThermometerColored(box, celsius, battery, dark, nil);
 }
 
 NSImage *MGThermometerImage(double celsius, BOOL battery, CGFloat pointSize,
@@ -377,6 +382,15 @@ NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSStrin
                                      NSArray<NSDictionary *> *extras,
                                      CGFloat ringSize, CGFloat scale, BOOL dark,
                                      int badge, MGGaugeStyle gaugeStyle) {
+    return MGStatusCompositeImageMultiColors(ringFrac, pressureLevel, ringText, extras,
+                                             ringSize, scale, dark, badge, gaugeStyle, nil, nil);
+}
+
+NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, NSString *ringText,
+                                           NSArray<NSDictionary *> *extras,
+                                           CGFloat ringSize, CGFloat scale, BOOL dark,
+                                           int badge, MGGaugeStyle gaugeStyle,
+                                           NSColor *iconColor, NSColor *textColor) {
     // 菜单栏排布：压力标记 主读数 ｜ 副读数1 ｜ 副读数2 ｜ …（温度计或纯文字）
     // 文字也画进位图里，是为了能精确控制"图标-数字-分隔线"的节奏；
     // NSStatusItem 只有一个 image + 一个 attributedTitle，做不到图标夹在文字中间。
@@ -451,13 +465,14 @@ NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSStrin
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext = ctx;
 
+    NSColor *gaugeColor = iconColor ?: MGPressureRingColor(pressureLevel);
     NSRect markRect = NSMakeRect(ringX, (ringSize - MIN(iconW, ringSize)) / 2.0,
                                  iconW, MIN(iconW, ringSize));
     if (gaugeStyle == MGGaugeStyleRing) {
-        MGDrawGaugeRing(markRect, ringFrac, MGPressureRingColor(pressureLevel), dark);
+        MGDrawGaugeRing(markRect, ringFrac, gaugeColor, dark);
     } else {
         MGDrawGaugePill(NSMakeRect(ringX, 0, iconW, ringSize), ringFrac,
-                        MGPressureRingColor(pressureLevel), dark);
+                        gaugeColor, dark);
     }
 
     if (badge > 0) {
@@ -477,15 +492,17 @@ NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSStrin
         [dot fill];
     }
 
-    NSColor *textColor = dark ? [NSColor colorWithWhite:0.96 alpha:1.0]
-                              : [NSColor colorWithWhite:0.12 alpha:1.0];
-    MGStatusDrawText(ringText, ringTextX, h, ringTextW, font, textColor);
+    NSColor *resolvedText = textColor ?: (dark ? [NSColor colorWithWhite:0.96 alpha:1.0]
+                                                : [NSColor colorWithWhite:0.12 alpha:1.0]);
+    MGStatusDrawText(ringText, ringTextX, h, ringTextW, font, resolvedText);
 
     for (NSUInteger i = 0; i < n; i++) {
         if (itemW[i] <= 0) continue;
         if (itemHasSep[i]) {
-            NSColor *sepColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.26]
-                                     : [NSColor colorWithWhite:0.0 alpha:0.20];
+            NSColor *sepColor = textColor
+                ? [textColor colorWithAlphaComponent:0.32]
+                : (dark ? [NSColor colorWithWhite:1.0 alpha:0.26]
+                        : [NSColor colorWithWhite:0.0 alpha:0.20]);
             [sepColor setFill];
             NSRectFill(NSMakeRect(sepX[i], (h - h * 0.62) / 2.0, sepW, h * 0.62));
         }
@@ -496,12 +513,12 @@ NSImage *MGStatusCompositeImageMulti(double ringFrac, int pressureLevel, NSStrin
             double tempC = [it[@"temp"] doubleValue];
             BOOL batteryTemp = [it[@"battery"] boolValue];
             CGFloat th = h * 0.96;
-            MGDrawThermometer(NSMakeRect(itemX[i], (h - th) / 2.0, thermoW, th),
-                              tempC, batteryTemp, dark);
+            MGDrawThermometerColored(NSMakeRect(itemX[i], (h - th) / 2.0, thermoW, th),
+                                     tempC, batteryTemp, dark, iconColor);
             MGStatusDrawText(txt, itemX[i] + thermoW + gapIconText2, h, itemTextW[i],
-                             font, textColor);
+                             font, resolvedText);
         } else {
-            MGStatusDrawText(txt, itemX[i], h, itemTextW[i], font, textColor);
+            MGStatusDrawText(txt, itemX[i], h, itemTextW[i], font, resolvedText);
         }
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -584,6 +601,25 @@ static NSInteger MGCountGaugePixels(NSBitmapImageRep *rep, NSInteger x0, NSInteg
     return n;
 }
 
+static int MGCountClosePixels(NSImage *image, CGFloat tr, CGFloat tg, CGFloat tb) {
+    NSBitmapImageRep *rep = nil;
+    for (NSImageRep *r in image.representations) {
+        if ([r isKindOfClass:[NSBitmapImageRep class]]) { rep = (NSBitmapImageRep *)r; break; }
+    }
+    if (!rep) return 0;
+    int n = 0;
+    for (NSInteger y = 0; y < rep.pixelsHigh; y++) {
+        for (NSInteger x = 0; x < rep.pixelsWide; x++) {
+            NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+            if (!c) continue;
+            CGFloat r, g, b, a;
+            [c getRed:&r green:&g blue:&b alpha:&a];
+            if (a > 0.5 && fabs(r - tr) < 0.18 && fabs(g - tg) < 0.18 && fabs(b - tb) < 0.18) n++;
+        }
+    }
+    return n;
+}
+
 BOOL MGStatusIconRunSelfTest(void) {
     BOOL ok = YES;
     CGFloat ps = 18.0;
@@ -611,5 +647,16 @@ BOOL MGStatusIconRunSelfTest(void) {
     CGFloat dw = ringImg.size.width - pillImg.size.width;
     printf("  合成图宽度     圆环比胶囊宽 %.1fpt  %s\n", dw, dw > 4 ? "OK（数字位置自动后移）" : "✗");
     if (!(dw > 4)) ok = NO;
+
+    NSColor *pureRed = [NSColor colorWithSRGBRed:1.0 green:0.0 blue:0.0 alpha:1.0];
+    NSColor *pureBlue = [NSColor colorWithSRGBRed:0.0 green:0.0 blue:1.0 alpha:1.0];
+    NSImage *customImg = MGStatusCompositeImageMultiColors(0.5, 1, @"54%", @[], ps, 2.0, YES, 0,
+                                                            MGGaugeStylePill, pureRed, pureBlue);
+    int redPx = MGCountClosePixels(customImg, 1.0, 0.0, 0.0);
+    int bluePx = MGCountClosePixels(customImg, 0.0, 0.0, 1.0);
+    printf("  自定义颜色     图标红 %d px / 字体蓝 %d px  %s\n", redPx, bluePx,
+           (redPx > 20 && bluePx > 20) ? "OK（分别生效）" : "✗");
+    if (!(redPx > 20 && bluePx > 20)) ok = NO;
+
     return ok;
 }

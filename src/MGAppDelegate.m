@@ -1834,7 +1834,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
                 enabled = NO;
                 break;
             case MGUpdateStatusInstallFailed:
-                detail = @"安装失败 · 点此重试";
+                detail = @"更新失败 · 点此重试";
                 tone = 3;
                 break;
             case MGUpdateStatusIdle:

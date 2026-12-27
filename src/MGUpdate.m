@@ -30,6 +30,7 @@ static NSString *const kMGUpdateCacheKey = @"MGUpdateCache";     // {version, ta
 @interface MGUpdate () <NSURLSessionDownloadDelegate, NSURLSessionDelegate>
 + (BOOL)isPlainVersionString:(NSString *)v;
 + (nullable NSString *)stableVersionFromTag:(NSString *)tag;
++ (NSString *)releaseTagForTag:(NSString *)tag version:(NSString *)version;
 + (nullable NSDictionary<NSString *, NSString *> *)latestEntryFromJsdelivrData:(NSData *)data;
 + (nullable NSString *)assetURLStringFromReleaseHTML:(NSData *)data version:(NSString *)version;
 + (nullable NSDictionary<NSString *, id> *)parseManifestData:(NSData *)data;
@@ -94,8 +95,17 @@ static NSString *MGShellQuote(NSString *s) {
     NSString *v = c[@"version"], *u = c[@"url"], *tag = c[@"tag"], *sha = c[@"sha256"];
     if (!v.length) return;
     _latestVersion = v;
+    _latestTag = [MGUpdate releaseTagForTag:tag ?: @"" version:v];
     _downloadURL = u;
-    _latestTag = tag.length ? tag : [@"v" stringByAppendingString:v];
+    // 兼容旧缓存：旧版可能把 jsDelivr 的裸 tag（如 1.0.5）连同 404 地址写进缓存，
+    // 读取时归一化 tag 并重建正确的 v 前缀资产地址。
+    NSString *barePrefix = [_latestTag hasPrefix:@"v"] ? [_latestTag substringFromIndex:1] : @"";
+    if ((tag.length && ![tag isEqualToString:_latestTag]) ||
+        (barePrefix.length && _downloadURL.length &&
+         [_downloadURL rangeOfString:[NSString stringWithFormat:@"/releases/download/%@/", barePrefix]].location != NSNotFound)) {
+        NSURL *canon = [MGUpdate assetURLForTag:_latestTag version:v];
+        if (canon) _downloadURL = canon.absoluteString;
+    }
     _latestSHA256 = [sha isKindOfClass:[NSString class]] ? sha : nil;
     _status = [MGUpdate isVersion:v newerThan:self.currentVersion]
         ? MGUpdateStatusAvailable : MGUpdateStatusUpToDate;
@@ -205,6 +215,23 @@ static NSString *MGShellQuote(NSString *s) {
     return s;
 }
 
+/// 本仓库的 Release tag 约定是 v<版本号>。jsDelivr 版本列表会返回裸版本号
+/// （如 1.0.5），GitHub Release 下载路径必须用 v1.0.5，否则 404。
+/// 这里统一把「裸稳定版本号」归一化为 v 前缀；其它自定义 tag 原样保留。
++ (NSString *)releaseTagForTag:(NSString *)tag version:(NSString *)version {
+    NSString *t = [tag stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *v = [self stableVersionFromTag:version ?: @""] ?: @"";
+    if (!t.length) return v.length ? [@"v" stringByAppendingString:v] : @"";
+    if (![t hasPrefix:@"v"] && ![t hasPrefix:@"V"]) {
+        NSString *tv = [self stableVersionFromTag:t];
+        if (tv.length && (!v.length || [tv isEqualToString:v])) {
+            return [@"v" stringByAppendingString:t];
+        }
+    }
+    return t;
+}
+
 /// 从 /baikaylyn/monitorgent/releases/tag/v0.19.0 里取最后一段当版本号
 + (nullable NSString *)versionFromReleasePath:(NSString *)path {
     NSString *last = path.lastPathComponent;
@@ -283,7 +310,8 @@ static NSString *MGShellQuote(NSString *s) {
     return first;
 }
 
-/// jsDelivr 返回 {versions:[{version:"0.26.6"}, ...]}；只保留稳定数字 tag，返回最大版本及其原始 tag
+/// jsDelivr 返回 {versions:[{version:"0.26.6"}, ...]}；只保留稳定数字 tag，
+/// 返回最大版本并把裸版本号归一化为仓库约定的 v 前缀 tag。
 + (nullable NSDictionary<NSString *, NSString *> *)latestEntryFromJsdelivrData:(NSData *)data {
     if (!data.length) return nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -301,7 +329,7 @@ static NSString *MGShellQuote(NSString *s) {
         if (!norm.length) continue;
         if (!bestVersion || [self isVersion:norm newerThan:bestVersion]) {
             bestVersion = norm;
-            bestTag = tag;
+            bestTag = [self releaseTagForTag:tag version:norm];
         }
     }
     if (!bestVersion || !bestTag.length) return nil;
@@ -318,7 +346,8 @@ static NSString *MGShellQuote(NSString *s) {
     NSString *version = [self stableVersionFromTag:rawVersion];
     if (!version.length) return nil;
     NSString *rawTag = [j[@"tag"] isKindOfClass:[NSString class]] ? j[@"tag"] : @"";
-    NSString *tag = rawTag.length ? rawTag : [@"v" stringByAppendingString:version];
+    NSString *tag = rawTag.length ? [self releaseTagForTag:rawTag version:version]
+                                  : [@"v" stringByAppendingString:version];
     NSString *tagVersion = [self stableVersionFromTag:tag];
     if (!tagVersion.length || ![tagVersion isEqualToString:version]) return nil;
     NSString *dmg = [j[@"dmg"] isKindOfClass:[NSString class]] ? j[@"dmg"] : @"";
@@ -372,8 +401,18 @@ static NSString *MGShellQuote(NSString *s) {
         [seenBase addObject:u.absoluteString];
         [bases addObject:u];
     };
-    if (primaryURL.length) addBase([NSURL URLWithString:primaryURL]);
-    addBase([self assetURLForTag:tag version:version]);
+    // 无论上层给的是 jsDelivr 的裸版本号还是带 v 的 tag，都拼成真实 Release 路径
+    NSString *normTag = [self releaseTagForTag:tag version:version];
+    if (primaryURL.length) {
+        BOOL wrongBareTag = ![[tag stringByTrimmingCharactersInSet:
+                               [NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                              isEqualToString:normTag] &&
+            [primaryURL rangeOfString:[NSString stringWithFormat:@"/releases/download/%@/",
+                                       [tag stringByTrimmingCharactersInSet:
+                                        [NSCharacterSet whitespaceAndNewlineCharacterSet]]]].location != NSNotFound;
+        if (!wrongBareTag) addBase([NSURL URLWithString:primaryURL]);
+    }
+    addBase([self assetURLForTag:normTag version:version]);
 
     NSMutableArray<NSURL *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
@@ -436,7 +475,7 @@ static NSString *MGShellQuote(NSString *s) {
         NSString *v = [MGUpdate stableVersionFromTag:version ?: @""];
         if (!v.length) return;
         s2->_latestVersion = v;
-        NSString *useTag = tag.length ? tag : [@"v" stringByAppendingString:v];
+        NSString *useTag = [MGUpdate releaseTagForTag:tag ?: @"" version:v];
         s2->_latestTag = useTag;
         NSString *dl = assetURL;
         if (!dl.length) dl = [MGUpdate assetURLForTag:useTag version:v].absoluteString;
@@ -593,12 +632,14 @@ static NSString *MGShellQuote(NSString *s) {
 /// 发版约定：build/MonitorGent-<版本>.dmg 上传成资产，tag 形如 v0.19.0
 + (NSURL *)assetURLForTag:(NSString *)tag version:(NSString *)version {
     if (!tag.length || !version.length) return nil;
+    NSString *normTag = [self releaseTagForTag:tag version:version];
+    if (!normTag.length) return nil;
     NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@" /\\?#%"];
-    if ([tag rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
+    if ([normTag rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
     if ([version rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
     NSString *s = [NSString stringWithFormat:
         @"https://github.com/baikaylyn/monitorgent/releases/download/%@/MonitorGent-%@.dmg",
-        tag, version];
+        normTag, version];
     return [NSURL URLWithString:s];
 }
 
@@ -720,7 +761,7 @@ static NSString *MGSizeText(long long bytes) {
     if (!_latestVersion.length) return;
     if (_latestSHA256.length) { [self beginUpdateDownload]; return; }
 
-    NSString *tag = _latestTag.length ? _latestTag : [@"v" stringByAppendingString:_latestVersion];
+    NSString *tag = [MGUpdate releaseTagForTag:_latestTag ?: @"" version:_latestVersion ?: @""];
     _status = MGUpdateStatusDownloading;
     _progress = 0;
     _updateNote = @"正在确认更新信息…";
@@ -739,7 +780,7 @@ static NSString *MGSizeText(long long bytes) {
 }
 
 - (void)beginUpdateDownload {
-    NSString *tag = _latestTag.length ? _latestTag : [@"v" stringByAppendingString:_latestVersion];
+    NSString *tag = [MGUpdate releaseTagForTag:_latestTag ?: @"" version:_latestVersion ?: @""];
     NSArray<NSURL *> *cands = [MGUpdate downloadCandidateURLsForPrimaryURL:_downloadURL
                                                                        tag:tag
                                                                    version:_latestVersion];
@@ -1123,14 +1164,25 @@ didCompleteWithError:(NSError *)error {
     if (!htmlok) ok = NO;
     [log appendFormat:@"  %@ HTML 资产链接 → %@\n", htmlok ? @"✓" : @"✗", hu ?: @"nil"];
 
-    // jsDelivr 版本列表：过滤预发布/异常 tag，保留原始 tag（不一定带 v）
+    // jsDelivr 版本列表：过滤预发布/异常 tag，并把裸版本号归一化为 v 前缀 tag
     NSString *jd = @"{\"versions\":[{\"version\":\"v0.26.9\"},{\"version\":\"0.26.10\"},"
                    @"{\"version\":\"latest\"},{\"version\":\"v1.0.0-beta\"}]}";
     NSDictionary *je = [self latestEntryFromJsdelivrData:[jd dataUsingEncoding:NSUTF8StringEncoding]];
-    BOOL jdok = [je[@"version"] isEqualToString:@"0.26.10"] && [je[@"tag"] isEqualToString:@"0.26.10"];
+    BOOL jdok = [je[@"version"] isEqualToString:@"0.26.10"] && [je[@"tag"] isEqualToString:@"v0.26.10"];
     if (!jdok) ok = NO;
-    [log appendFormat:@"  %@ jsDelivr 取最大稳定 tag 并保留原始写法（%@ / %@）\n",
+    [log appendFormat:@"  %@ jsDelivr 取最大稳定版本并归一化 v 前缀 tag（%@ / %@）\n",
                       jdok ? @"✓" : @"✗", je[@"version"] ?: @"nil", je[@"tag"] ?: @"nil"];
+
+    // 回归：裸版本号 tag 也必须拼到真实 Release 路径，不能拼成 /download/1.0.5/
+    BOOL t1 = [[self releaseTagForTag:@"1.0.5" version:@"1.0.5"] isEqualToString:@"v1.0.5"] &&
+              [[self releaseTagForTag:@"v1.0.5" version:@"1.0.5"] isEqualToString:@"v1.0.5"] &&
+              [[self releaseTagForTag:@"" version:@"1.0.5"] isEqualToString:@"v1.0.5"];
+    NSURL *aBare = [self assetURLForTag:@"1.0.5" version:@"1.0.5"];
+    BOOL t1b = [aBare.absoluteString isEqualToString:
+        @"https://github.com/baikaylyn/monitorgent/releases/download/v1.0.5/MonitorGent-1.0.5.dmg"];
+    if (!t1 || !t1b) ok = NO;
+    [log appendFormat:@"  %@ 裸 tag 归一化并拼出 v 前缀资产地址（%@）\n",
+                      (t1 && t1b) ? @"✓" : @"✗", aBare.absoluteString ?: @"nil"];
 
     // 跳转路径解析
     struct { const char *path; const char *want; } paths[] = {
@@ -1177,6 +1229,17 @@ didCompleteWithError:(NSError *)error {
     if (!c2ok) ok = NO;
     [log appendFormat:@"  %@ 非 DMG 的 primary 回退到镜像优先候选\n", c2ok ? @"✓" : @"✗"];
 
+    // 回归：旧缓存里的裸 tag 404 地址应被丢弃，候选全部走 v 前缀真实资产
+    NSString *bareBad = @"https://github.com/baikaylyn/monitorgent/releases/download/1.0.5/MonitorGent-1.0.5.dmg";
+    NSString *canon105 = @"https://github.com/baikaylyn/monitorgent/releases/download/v1.0.5/MonitorGent-1.0.5.dmg";
+    NSArray<NSURL *> *c3 = [self downloadCandidateURLsForPrimaryURL:bareBad tag:@"1.0.5" version:@"1.0.5"];
+    BOOL c3ok = c3.count == 4 &&
+                [c3[0].absoluteString isEqualToString:[@"https://gh-proxy.com/" stringByAppendingString:canon105]] &&
+                [c3[3].absoluteString isEqualToString:canon105];
+    if (!c3ok) ok = NO;
+    [log appendFormat:@"  %@ 旧裸 tag 404 地址被替换为 v 前缀候选（%lu 条）\n",
+                      c3ok ? @"✓" : @"✗", (unsigned long)c3.count];
+
     // 更新清单：合法清单解析；非法 SHA / 路径穿越 / 缺失项全部拒绝
     NSString *manifestJSON = @"{\"version\":\"1.0.1\",\"tag\":\"v1.0.1\","
         @"\"dmg\":\"MonitorGent-1.0.1.dmg\",\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}";
@@ -1189,6 +1252,13 @@ didCompleteWithError:(NSError *)error {
     [log appendFormat:@"  %@ 更新清单：版本 %@ / 资产 %@ / SHA %@…\n", mfok ? @"✓" : @"✗",
                       mf[@"version"] ?: @"nil", mf[@"dmg"] ?: @"nil",
                       [mf[@"sha256"] length] >= 8 ? [mf[@"sha256"] substringToIndex:8] : @"nil"];
+
+    NSString *bareManifestJSON = @"{\"version\":\"1.0.2\",\"tag\":\"1.0.2\","
+        @"\"dmg\":\"MonitorGent-1.0.2.dmg\",\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}";
+    NSDictionary *mfb = [self parseManifestData:[bareManifestJSON dataUsingEncoding:NSUTF8StringEncoding]];
+    BOOL mfbareOk = [mfb[@"tag"] isEqualToString:@"v1.0.2"];
+    if (!mfbareOk) ok = NO;
+    [log appendFormat:@"  %@ 清单裸 tag 归一化为 v 前缀（%@）\n", mfbareOk ? @"✓" : @"✗", mfb[@"tag"] ?: @"nil"];
 
     NSString *badManifest = @"{\"version\":\"1.0.1\",\"tag\":\"v1.0.1\","
         @"\"dmg\":\"../evil.dmg\",\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}";

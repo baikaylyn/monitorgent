@@ -60,6 +60,8 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     }
 }
 
+static const NSInteger kMGHistorySchemaVersion = 1;
+
 @implementation MGHistory {
     sqlite3 *_db;
     dispatch_queue_t _queue;
@@ -154,7 +156,34 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     if (sqlite3_exec(_db, schema, NULL, NULL, &err) != SQLITE_OK) {
         NSLog(@"[MG] 历史库建表失败：%s", err ? err : "?");
         if (err) sqlite3_free(err);
+        sqlite3_close(_db);
+        _db = NULL;
         return NO;
+    }
+
+    // schema 版本：旧库（user_version = 0）直接视为 v1；高于当前代码的库拒绝打开，避免写坏新版本数据。
+    NSInteger userVersion = 0;
+    sqlite3_stmt *verStmt = NULL;
+    if (sqlite3_prepare_v2(_db, "PRAGMA user_version;", -1, &verStmt, NULL) == SQLITE_OK && verStmt) {
+        if (sqlite3_step(verStmt) == SQLITE_ROW) userVersion = sqlite3_column_int(verStmt, 0);
+        sqlite3_finalize(verStmt);
+    }
+    if (userVersion > kMGHistorySchemaVersion) {
+        NSLog(@"[MG] 历史库 schema 版本 %ld 高于当前支持的 %ld，拒绝打开",
+              (long)userVersion, (long)kMGHistorySchemaVersion);
+        sqlite3_close(_db);
+        _db = NULL;
+        return NO;
+    }
+    if (userVersion < kMGHistorySchemaVersion) {
+        char verSQL[64];
+        snprintf(verSQL, sizeof(verSQL), "PRAGMA user_version = %d;", (int)kMGHistorySchemaVersion);
+        if (sqlite3_exec(_db, verSQL, NULL, NULL, NULL) != SQLITE_OK) {
+            NSLog(@"[MG] 历史库 schema 版本写入失败");
+            sqlite3_close(_db);
+            _db = NULL;
+            return NO;
+        }
     }
 
     [self pruneLocked];

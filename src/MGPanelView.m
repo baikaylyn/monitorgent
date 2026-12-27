@@ -170,6 +170,7 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
             _heroT = 0;
         }
     }
+    [self wakeAnimDriver];
     [self setNeedsDisplay:YES];
 }
 
@@ -420,6 +421,7 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
         _reveal = 0;
         _pageReveal = 1;
         _lastTick = 0;
+        _lastActiveTick = 0;
         // 每次弹出都从「没有悬停」开始：上一次关窗时鼠标可能停在某张卡上，
         // 不清理的话重开面板会看到一张凭空展开的卡。
         BOOL hadHover = (_hoverCardKey != nil);
@@ -431,6 +433,7 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
         if (hadHover && self.onLayoutChanged) self.onLayoutChanged();
     } else {
         [self stopAnimDriver];
+        _lastActiveTick = 0;
         _reveal = 1;
         _pageReveal = 1;
         [self setNeedsDisplay:YES];
@@ -455,6 +458,8 @@ static NSInteger MGMaxFPS(void) {
 /// 老系统退回 60fps 定时器。
 - (void)startAnimDriver {
     if (_displayLink || _animTimer) return;
+    _lastTick = 0;   // 空闲停表后重新起步，首帧按 1/60s 计，避免动画跳一下
+    _lastActiveTick = CACurrentMediaTime();
 
     if (@available(macOS 14.0, *)) {
         if ([self respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
@@ -487,6 +492,11 @@ static NSInteger MGMaxFPS(void) {
         [_animTimer invalidate];
         _animTimer = nil;
     }
+}
+
+- (void)wakeAnimDriver {
+    if (!_animating) return;
+    [self startAnimDriver];
 }
 
 - (void)displayLinkFired:(id)sender {
@@ -575,8 +585,15 @@ static NSInteger MGMaxFPS(void) {
         entering = YES;
     }
 
-    // 没有动画时不空转重绘：只在新样本 / 悬停 / 切页 / 风扇页旋转时出帧
-    if (!entering) return;
+    // 没有动画时不空转重绘：只在新样本 / 悬停 / 切页 / 风扇页旋转时出帧。
+    // 连续 0.35 秒无动画就直接停掉 display link / timer，真正空闲时不再占 CPU 与唤醒。
+    if (!entering) {
+        if (_animating && now - _lastActiveTick > 0.35) {
+            [self stopAnimDriver];
+        }
+        return;
+    }
+    _lastActiveTick = now;
     _idleTick = 0;
     [self setNeedsDisplay:YES];
 }
@@ -678,6 +695,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     if (key) [[NSCursor pointingHandCursor] set];
     else [[NSCursor arrowCursor] set];
     if (self.onLayoutChanged) self.onLayoutChanged();
+    [self wakeAnimDriver];
     [self setNeedsDisplay:YES];
 }
 
@@ -743,6 +761,7 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 #pragma mark - 交互
 
 - (void)mouseDown:(NSEvent *)event {
+    [self wakeAnimDriver];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
 
     // 告警条：点一下跳到「历史」页看这件事的详情

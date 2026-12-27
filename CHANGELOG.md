@@ -1,3 +1,14 @@
+## 1.0.5 — 2026-12-27
+
+- **双架构通用二进制**：`build.sh` 为 `MonitorGent` 主程序与 `MGFanHelper` 同时编译 `arm64 + x86_64`，Intel Mac 与 Apple Silicon 共用同一个 App / DMG；`verify.sh` 用 `lipo -archs` 校验三处产物。
+- **版本 / 规则单一来源与 verify 校验**：`verify.sh` 新增 ⓪ 段，校验 Info.plist、README 徽章与当前版本、CHANGELOG 顶部、`updates/latest.json`（version/tag/build/dmg 与已有 DMG 的 sha256/size）一致；`MGNetProbe` 的 User-Agent 改为读取 Bundle 版本；历史库 schema 版本同时校验源码常量与 Info.plist。
+- **采样看门狗**：新增 1 秒看门狗与采样超时保护，连续 `max(3.0s, 3×采样间隔)` 没有新样本就销毁并重建 `MGSampler`；打开面板/启动首帧采样超过 1.5 秒未返回立即重建，避免采样队列阻塞拖死主线程；睡眠唤醒、修改刷新间隔时重置计时。
+- **空闲降耗与隐藏不刷新**：面板连续 0.35 秒无动画后停止 display link / timer，新样本、悬停与切页时再唤醒；面板收起时跳过十余项 UI 属性同步与重绘，打开时强制同步最新快照；面板隐藏或不在进程页时不枚举进程图标。
+- **采样微优化**：进程数复用每 3 秒一次的进程扫描缓存，去掉每秒两次重复 `proc_listallpids`；屏幕刷新率与磁盘容量改为每 10 秒刷新一次。
+- **历史库 schema 版本**：`MGHistory` 接入 `PRAGMA user_version`（当前 v1），旧库自动标记，高于当前版本的库拒绝打开；修复建表失败后仍留下已打开句柄的问题。
+- **构建期零 Python 依赖**：`build.sh` 不再调用 `python3 tools/make-icon.py`，缺少已入库的 `Resources/AppIcon.icns` 时直接报错；App 运行时保持纯 ObjC / ARC，无内嵌 Python。
+- **验证**：`./verify.sh` 新增 ⓪ 段与原有 ①–④ 段全部通过；六页深浅金标比对全部通过；`--selftest`、`--history-selftest` 通过。
+
 ## 1.0.4 — 2026-12-27
 
 - **菜单栏图标颜色与字体颜色可分别自定义**：右键主面板新增「菜单栏图标颜色」「菜单栏字体颜色」两行，各自打开独立子菜单：

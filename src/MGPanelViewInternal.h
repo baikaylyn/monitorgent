@@ -29,6 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
     NSInteger _hoverTab;
     NSInteger _hoverRow;
     NSUInteger _idleTick;
+    CFTimeInterval _lastActiveTick;   // 最近一次有动画的帧时间，空闲 0.35s 后停掉 display link
     NSUInteger _tempRowLimit;   // 逐点温度最多显示几行；由 maxHeight 动态收敛
     NSUInteger _cpuRowLimit;   // CPU 占用排行最多显示几行；由 maxHeight 动态收敛
 
@@ -81,6 +82,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 // 可见页列表（按 MGPage 顺序）：页签绘制、悬停、点击都按它遍历
 - (NSArray<NSNumber *> *)orderedVisiblePages;
+
+/// 空闲停表后由新样本 / 悬停 / 切页唤醒动画驱动
+- (void)wakeAnimDriver;
 
 // 卡片悬停：页面布局时登记矩形、取展开高度、画详情单元格（实现都在 MGPanelView.m）
 - (BOOL)isCardHovered:(NSString *)key;

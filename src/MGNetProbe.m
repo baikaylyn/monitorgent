@@ -130,7 +130,8 @@ static double MGPingOnce(const char *host, int timeoutMs, uint16_t seq) {
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         cfg.timeoutIntervalForRequest = 6;
         cfg.timeoutIntervalForResource = 8;
-        cfg.HTTPAdditionalHeaders = @{@"User-Agent": @"MonitorGent/0.4"};
+        NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        cfg.HTTPAdditionalHeaders = @{@"User-Agent": [NSString stringWithFormat:@"MonitorGent/%@", ver ?: @"1.0"]};
         _session = [NSURLSession sessionWithConfiguration:cfg];
 
         NSUserDefaults *d = [NSUserDefaults standardUserDefaults];

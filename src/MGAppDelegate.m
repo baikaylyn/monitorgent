@@ -179,6 +179,10 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
     MGSampler *_sampler;
     MGSnapshot *_lastSnapshot;
+    NSTimer *_samplerWatchdog;
+    NSTimeInterval _samplerStartedAt;
+    NSTimeInterval _samplerLastReplyAt;
+    BOOL _forcePanelSync;          // 面板隐藏时跳过 UI 属性同步，打开/首帧时强制同步一次
 
     NSMutableArray<NSNumber *> *_powerHistory;
     NSMutableArray<NSNumber *> *_tempHistory;
@@ -352,7 +356,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _alerts.onEvent = ^(MGAlertEvent *event) {
         __strong typeof(weakSelfInit) self = weakSelfInit;
         if (!self) return;
-        self->_panelView.alertEvents = [self->_alerts recentEvents];
+        if (self->_popover.isShown || self->_forcePanelSync) {
+            self->_panelView.alertEvents = [self->_alerts recentEvents];
+        }
         if (self->_popover.isShown && self->_panelView.page == MGPageHistory) {
             [self resizePanelToFit];
         }
@@ -374,8 +380,12 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     [btMon start];
     _panelView.needsDisplay = YES;
 
-    // 首次先同步采一帧，避免菜单栏空白一拍
-    [self samplerDidUpdate:[_sampler sampleOnce]];
+    // 首次先同步采一帧，避免菜单栏空白一拍；采样超时不会卡死启动
+    _forcePanelSync = YES;
+    MGSnapshot * _Nullable first = [self grabSample];
+    if (first) [self samplerDidUpdate:first];
+    _forcePanelSync = NO;
+    [self startSamplerWatchdog];
 
     // v5 迁移：默认开启开机自启。延迟一点，避免和首帧采样抢主线程。
     if (enableAutostartOnLaunch) {
@@ -410,7 +420,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 - (void)applicationWillTerminate:(NSNotification *)note {
     // 退出前把控制权交还系统；组件在连接断开时也会兜底把 F*Md 写回 0
     [[MGFanControl shared] handbackToSystemWithReason:@"退出 App"];
-    [_sampler stop];
+    [_samplerWatchdog invalidate];
+    _samplerWatchdog = nil;
+    [_sampler invalidate];
     [_history flush];   // 把最后一个不满 60 秒的窗口落盘，别丢掉退出前的数据
 }
 
@@ -699,8 +711,13 @@ static const CGFloat kMGStatusIconSize = 16;
     _historyFetchedAt = 0;
     // 打开面板时强制重读一次已连接 BLE 外设电量（忽略 30 秒冷却），回来后再即时刷新 UI
     [[MGBluetoothMonitor shared] refreshNowForceBattery];
-    [self samplerDidUpdate:[_sampler sampleOnce]];
-    [self resizePanelToFit];
+    MGSnapshot * _Nullable openSnap = [self grabSample];
+    if (openSnap) {
+        _forcePanelSync = YES;
+        [self samplerDidUpdate:openSnap];
+        _forcePanelSync = NO;
+        [self resizePanelToFit];
+    }
 
     NSStatusBarButton *button = _statusItem.button;
 
@@ -814,6 +831,7 @@ static const CGFloat kMGStatusIconSize = 16;
 }
 
 - (void)samplerDidUpdate:(MGSnapshot *)snapshot {
+    _samplerLastReplyAt = [NSDate timeIntervalSinceReferenceDate];
     _lastSnapshot = snapshot;
 
     // 三条新链路都只吃这一帧，顺序无所谓但必须每帧都喂
@@ -903,34 +921,91 @@ static const CGFloat kMGStatusIconSize = 16;
 
     [self updateStatusTitle:snapshot];
 
-    _panelView.snapshot = snapshot;
-    _panelView.procWatchSummary = _procWatch.summary;
-    {
-        int b = [self statusBadge];
-        _panelView.alertBadge = b;
-        _panelView.alertText = [self badgeExplanationForBadge:b] ?: @"";
+    // 面板收起时只维护后台数据，不把十几项属性逐帧写进视图、也不触发重绘；
+    // 打开面板时会用 _forcePanelSync 强制同步一次最新快照。
+    if (_popover.isShown || _forcePanelSync) {
+        _panelView.snapshot = snapshot;
+        _panelView.procWatchSummary = _procWatch.summary;
+        {
+            int b = [self statusBadge];
+            _panelView.alertBadge = b;
+            _panelView.alertText = [self badgeExplanationForBadge:b] ?: @"";
+        }
+        _panelView.powerHistory = _powerHistory;
+        _panelView.tempHistory = _tempHistory;
+        _panelView.fanHistory = _fanHistory;
+        _panelView.memoryHistory = _memoryHistory;
+        _panelView.cpuUserHistory = _cpuUserHistory;
+        _panelView.cpuSystemHistory = _cpuSystemHistory;
+        _panelView.netDownHistory = _netDownHistory;
+        _panelView.netUpHistory = _netUpHistory;
+        _panelView.diskReadHistory = _diskReadHistory;
+        _panelView.diskWriteHistory = _diskWriteHistory;
+        _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
+        _panelView.refreshInterval = _interval;
+        _panelView.throttleState = _lastThrottle;
+        _panelView.historyThrottleDays = [_throttle dailySecondsMap];
+        _panelView.alertEvents = [_alerts recentEvents];
+        _panelView.historyAlertDays = [_alerts dailyCountMap];
     }
-    _panelView.powerHistory = _powerHistory;
-    _panelView.tempHistory = _tempHistory;
-    _panelView.fanHistory = _fanHistory;
-    _panelView.memoryHistory = _memoryHistory;
-    _panelView.cpuUserHistory = _cpuUserHistory;
-    _panelView.cpuSystemHistory = _cpuSystemHistory;
-    _panelView.netDownHistory = _netDownHistory;
-    _panelView.netUpHistory = _netUpHistory;
-    _panelView.diskReadHistory = _diskReadHistory;
-    _panelView.diskWriteHistory = _diskWriteHistory;
-    _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
-    _panelView.refreshInterval = _interval;
-    _panelView.throttleState = _lastThrottle;
-    _panelView.historyThrottleDays = [_throttle dailySecondsMap];
-    _panelView.alertEvents = [_alerts recentEvents];
-    _panelView.historyAlertDays = [_alerts dailyCountMap];
 
     if (_popover.isShown) {
         if (_panelView.page == MGPageHistory) [self prefetchHistoryIfNeeded];
         [self resizePanelToFit];
     }
+}
+
+#pragma mark - 采样看门狗
+
+- (MGSnapshot * _Nullable)grabSample {
+    static const NSTimeInterval kMGUISampleTimeout = 1.5;
+    MGSnapshot *snap = [_sampler sampleOnceWithTimeout:kMGUISampleTimeout];
+    if (snap) return snap;
+    NSLog(@"[sampler] 打开/启动时采样超过 %.1fs 未返回，重建采样器", kMGUISampleTimeout);
+    [self rebuildSampler];
+    return [_sampler sampleOnceWithTimeout:kMGUISampleTimeout];
+}
+
+- (void)rebuildSampler {
+    MGSampler *old = _sampler;
+    if (old) {
+        old.delegate = nil;
+        [old invalidate];
+    }
+    MGSampler *fresh = [[MGSampler alloc] init];
+    fresh.delegate = self;
+    fresh.interval = _interval;
+    _sampler = fresh;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    _samplerStartedAt = now;
+    _samplerLastReplyAt = now;
+    [fresh start];
+}
+
+- (void)startSamplerWatchdog {
+    [_samplerWatchdog invalidate];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    _samplerStartedAt = now;
+    _samplerLastReplyAt = now;
+    __weak typeof(self) weakSelf = self;
+    _samplerWatchdog = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) { [t invalidate]; return; }
+        [self samplerWatchdogTick];
+    }];
+    _samplerWatchdog.tolerance = 0.2;
+    [NSRunLoop.mainRunLoop addTimer:_samplerWatchdog forMode:NSRunLoopCommonModes];
+}
+
+- (void)samplerWatchdogTick {
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval limit = MAX(3.0, _interval * 3.0);
+    // 启动/重建宽限期：至少等 10 秒，给首帧足够时间
+    if (now - _samplerStartedAt < MAX(10.0, limit)) return;
+    if (now - _samplerLastReplyAt <= limit) return;
+    NSLog(@"[sampler] 看门狗：%.1f 秒无新样本（阈值 %.1f 秒），重建采样器",
+          now - _samplerLastReplyAt, limit);
+    [self rebuildSampler];
 }
 
 #pragma mark - 历史页数据
@@ -995,7 +1070,8 @@ static const CGFloat kMGStatusIconSize = 16;
 /// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
 - (void)attachProcessIcons:(MGSnapshot *)snapshot {
     MGPage page = _panelView.page;
-    if (_popover.isShown && page != MGPageMemory && page != MGPageOverview) return; // 不在这两页就别花开销
+    if (!(_popover.isShown || _forcePanelSync) ||
+        (page != MGPageMemory && page != MGPageOverview)) return; // 面板隐藏或不在进程页就别花开销
     NSArray<MGProcessInfo *> *targets = (page == MGPageOverview)
         ? snapshot.topCPUProcesses : snapshot.topProcesses;
     for (MGProcessInfo *p in targets) {
@@ -2412,6 +2488,9 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 }
 
 - (void)systemDidWake:(NSNotification *)note {
+    // 睡眠期间采样不会更新：醒来先重置看门狗计时，避免一醒就被误判超时重建
+    _samplerLastReplyAt = [NSDate timeIntervalSinceReferenceDate];
+    _samplerStartedAt = _samplerLastReplyAt;
     if (!_fanHandedBackForSleep) return;
     _fanHandedBackForSleep = NO;
     // 醒来保持系统自动：刚醒的机器最烫，这时候接管定速反而是最糟的选择
@@ -2442,6 +2521,9 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     _interval = [sender.representedObject doubleValue];
     [[NSUserDefaults standardUserDefaults] setDouble:_interval forKey:kMGIntervalKey];
     _sampler.interval = _interval;
+    NSTimeInterval ivNow = [NSDate timeIntervalSinceReferenceDate];
+    _samplerStartedAt = ivNow;
+    _samplerLastReplyAt = ivNow;
     _panelView.refreshText = [NSString stringWithFormat:@"%.1fs", _interval];
     _panelView.refreshInterval = _interval;
 }

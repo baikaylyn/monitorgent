@@ -20,6 +20,7 @@ echo "== 编译 =="
 # 主程序：排除特权组件的 main（MGFanHelperMain.m 单独编译）
 MAIN_SRC="$(ls src/*.m | grep -v 'MGFanHelperMain.m')"
 clang -fobjc-arc -O2 -Wall \
+      -arch arm64 -arch x86_64 \
       -Wno-deprecated-declarations \
       -mmacosx-version-min=13.0 \
       -isysroot "$SDK" \
@@ -39,6 +40,7 @@ echo "   build/MonitorGent"
 
 # 特权组件：root LaunchDaemon，只做写 SMC（F*Md / F*Tg）与交还系统
 clang -fobjc-arc -O2 -Wall \
+      -arch arm64 -arch x86_64 \
       -Wno-deprecated-declarations \
       -mmacosx-version-min=13.0 \
       -isysroot "$SDK" \
@@ -53,8 +55,8 @@ cp build/MonitorGent "$APP/Contents/MacOS/MonitorGent"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
 if [ ! -f Resources/AppIcon.icns ]; then
-    echo "   图标缺失，正在生成…"
-    python3 tools/make-icon.py >/dev/null
+    echo "   ✗ 缺少 Resources/AppIcon.icns（已入库的定稿图标，不再依赖 Python 现场生成）" >&2
+    exit 1
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 

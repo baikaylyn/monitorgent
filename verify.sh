@@ -25,6 +25,77 @@ if [ ! -x "$BIN" ]; then
 fi
 mkdir -p "$OUT"
 
+has_arch() {
+    case " $1 " in
+        *" $2 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+echo "⓪ 通用二进制 / 版本单一来源 / schema / 清单一致"
+for target in "build/MonitorGent" "MonitorGent.app/Contents/MacOS/MonitorGent" "MonitorGent.app/Contents/Resources/MGFanHelper"; do
+    if [ ! -f "$target" ]; then
+        echo "   ✗ 缺少 $target"
+        FAIL=1
+        continue
+    fi
+    ARCHS="$(lipo -archs "$target" 2>/dev/null || true)"
+    if has_arch "$ARCHS" arm64 && has_arch "$ARCHS" x86_64; then
+        echo "   $target: $ARCHS"
+    else
+        echo "   ✗ $target 不是通用二进制（当前: ${ARCHS:-未知}，需要 arm64 + x86_64）"
+        FAIL=1
+    fi
+done
+APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' MonitorGent.app/Contents/Info.plist 2>/dev/null || true)"
+APP_BLD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' MonitorGent.app/Contents/Info.plist 2>/dev/null || true)"
+SRC_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist 2>/dev/null || true)"
+SRC_BLD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist 2>/dev/null || true)"
+if [ "$APP_VER" = "$SRC_VER" ] && [ "$APP_BLD" = "$SRC_BLD" ]; then
+    echo "   App 内 Info.plist: $APP_VER (build $APP_BLD)"
+else
+    echo "   ✗ App 内 Info.plist 与 Resources/Info.plist 不一致（先重新构建）"
+    FAIL=1
+fi
+
+VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist 2>/dev/null || true)"
+BLD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist 2>/dev/null || true)"
+if [ -z "$VER" ] || [ -z "$BLD" ]; then
+    echo "   ✗ Info.plist 缺少 CFBundleShortVersionString / CFBundleVersion"
+    FAIL=1
+else
+    if grep -Fq "version-${VER}-blue" README.md; then echo "   README 徽章: $VER"; else echo "   ✗ README 徽章版本与 Info.plist 不一致（应为 $VER）"; FAIL=1; fi
+    if grep -Fq "当前版本 **${VER}（build ${BLD}）**" README.md; then echo "   README 当前版本: $VER (build $BLD)"; else echo "   ✗ README「当前版本」与 Info.plist 不一致（应为 $VER build $BLD）"; FAIL=1; fi
+    if grep -q "^## ${VER} " CHANGELOG.md; then echo "   CHANGELOG 顶部: $VER"; else echo "   ✗ CHANGELOG 顶部缺少 ## ${VER} 条目"; FAIL=1; fi
+    if grep -Eq "\"version\"[[:space:]]*:[[:space:]]*\"${VER}\"" updates/latest.json &&
+       grep -Eq "\"tag\"[[:space:]]*:[[:space:]]*\"v${VER}\"" updates/latest.json &&
+       grep -Eq "\"build\"[[:space:]]*:[[:space:]]*${BLD}([^0-9]|$)" updates/latest.json &&
+       grep -Eq "\"dmg\"[[:space:]]*:[[:space:]]*\"MonitorGent-${VER}\.dmg\"" updates/latest.json; then
+        echo "   updates/latest.json: $VER (build $BLD)"
+    else
+        echo "   ✗ updates/latest.json 的 version/tag/build/dmg 与 Info.plist 不一致"
+        FAIL=1
+    fi
+    DMG="build/MonitorGent-${VER}.dmg"
+    if [ -f "$DMG" ]; then
+        GOT_SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+        EXP_SHA="$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([0-9a-f][0-9a-f]*\)".*/\1/p' updates/latest.json | head -1)"
+        GOT_SIZE="$(stat -f%z "$DMG" 2>/dev/null || wc -c < "$DMG" | tr -d ' ')"
+        EXP_SIZE="$(sed -n 's/.*"size"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' updates/latest.json | head -1)"
+        if [ "$GOT_SHA" = "$EXP_SHA" ]; then echo "   DMG sha256 与 latest.json 一致"; else echo "   ✗ $DMG sha256 与 latest.json 不一致"; FAIL=1; fi
+        if [ "$GOT_SIZE" = "$EXP_SIZE" ]; then echo "   DMG size 与 latest.json 一致"; else echo "   ✗ $DMG size 与 latest.json 不一致（$GOT_SIZE vs $EXP_SIZE）"; FAIL=1; fi
+    fi
+fi
+
+SCHEMA_SRC="$(sed -n 's/^static const NSInteger kMGHistorySchemaVersion = \([0-9][0-9]*\);$/\1/p' src/MGHistory.m | head -1)"
+SCHEMA_PLIST="$(/usr/libexec/PlistBuddy -c 'Print :MGHistorySchemaVersion' Resources/Info.plist 2>/dev/null || true)"
+if [ -n "$SCHEMA_SRC" ] && [ "$SCHEMA_SRC" = "$SCHEMA_PLIST" ]; then
+    echo "   历史库 schema 版本: $SCHEMA_SRC"
+else
+    echo "   ✗ 历史库 schema 版本不一致（源码: ${SCHEMA_SRC:-缺失}，Info.plist: ${SCHEMA_PLIST:-缺失}）"
+    FAIL=1
+fi
+
 echo "① 自检冒烟（--selftest）"
 if "$BIN" --selftest >"$OUT/selftest.txt" 2>&1; then
     echo "   exit=0"

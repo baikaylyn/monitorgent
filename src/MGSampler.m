@@ -113,6 +113,10 @@ typedef struct {
     NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcIO;       // 读+写字节
     NSArray<MGProcessInfo *> *_cachedEnergyProcesses;
     CFTimeInterval _prevProcSampleTime;
+    int _processCount;            // 最近一次进程扫描得到的进程数，采样复用
+    unsigned long long _cachedDiskTotal;
+    unsigned long long _cachedDiskFree;
+    BOOL _hasDiskCapacity;
 
     MGFreqProbe *_freq;
     MGNetProbe *_netProbe;
@@ -178,6 +182,9 @@ typedef struct {
 
 - (void)dealloc {
     [self stop];
+    [_netProbe stop];
+    [_freq stop];
+    [_energy stop];
     if (_tempKeys) free(_tempKeys);
     if (_prevCPUInfo) {
         vm_deallocate(mach_task_self(), (vm_address_t)_prevCPUInfo,
@@ -276,6 +283,32 @@ typedef struct {
     }
 }
 
+- (void)invalidate {
+    self.delegate = nil;
+    [self stop];
+    // 老队列可能正卡在某个采样调用里：把资源释放排到它后面，避免与采样并发崩溃；
+    // 主线程立即返回，由看门狗换用全新的采样器。
+    dispatch_async(_queue, ^{
+        [self->_netProbe stop];
+        [self->_freq stop];
+        [self->_energy stop];
+    });
+}
+
+- (MGSnapshot *)sampleOnceWithTimeout:(NSTimeInterval)timeout {
+    __block MGSnapshot *snap = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(_queue, ^{
+        snap = [self buildSnapshot];
+        dispatch_semaphore_signal(sem);
+    });
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW,
+                                                   (int64_t)(timeout * NSEC_PER_SEC))) != 0) {
+        return nil;
+    }
+    return snap;
+}
+
 - (MGSnapshot *)sampleOnce {
     __block MGSnapshot *snap = nil;
     dispatch_sync(_queue, ^{
@@ -345,7 +378,8 @@ typedef struct {
         snap.pingMs = info.pingMs;
         snap.pingLoss = info.pingLoss;
     }
-    _displayHz = [self readDisplayHz];
+    // 刷新率与磁盘容量变化很慢，跟挂载卷一样 10 秒刷一次即可（默认间隔 1 秒）
+    if (_tick % 10 == 0) _displayHz = [self readDisplayHz];
     snap.displayHz = _displayHz;
 
     [self fillSystemInfoInto:snap];
@@ -996,23 +1030,36 @@ static double mg_system_battery_health(void) {
         snap.load1 = snap.load5 = snap.load15 = NAN;
     }
 
-    int capacity = proc_listallpids(NULL, 0);
-    if (capacity > 0) {
-        pid_t *pids = calloc((size_t)capacity + 16, sizeof(pid_t));
-        if (pids) {
-            int n = proc_listallpids(pids, (int)((capacity + 16) * sizeof(pid_t)));
-            if (n > 0) snap.processCount = n;
-            free(pids);
+    // 进程数复用 readTopProcesses 的扫描结果，不再每秒额外两次 proc_listallpids
+    if (_processCount <= 0) {
+        int capacity = proc_listallpids(NULL, 0);
+        if (capacity > 0) {
+            pid_t *pids = calloc((size_t)capacity + 16, sizeof(pid_t));
+            if (pids) {
+                int n = proc_listallpids(pids, (int)((capacity + 16) * sizeof(pid_t)));
+                if (n > 0) _processCount = n;
+                free(pids);
+            }
         }
     }
+    if (_processCount > 0) snap.processCount = _processCount;
 }
 
 - (void)fillDiskCapacityInto:(MGSnapshot *)snap {
-    NSDictionary *attrs = [[NSFileManager defaultManager]
-                           attributesOfFileSystemForPath:@"/" error:NULL];
-    if (!attrs) return;
-    snap.diskTotal = [attrs[NSFileSystemSize] unsignedLongLongValue];
-    snap.diskFree  = [attrs[NSFileSystemFreeSize] unsignedLongLongValue];
+    if (!_hasDiskCapacity || _tick % 10 == 0) {
+        NSDictionary *attrs = [[NSFileManager defaultManager]
+                               attributesOfFileSystemForPath:@"/" error:NULL];
+        if (attrs) {
+            _cachedDiskTotal = [attrs[NSFileSystemSize] unsignedLongLongValue];
+            _cachedDiskFree  = [attrs[NSFileSystemFreeSize] unsignedLongLongValue];
+            _hasDiskCapacity = YES;
+        } else if (!_hasDiskCapacity) {
+            return;
+        }
+    }
+    if (!_hasDiskCapacity) return;
+    snap.diskTotal = _cachedDiskTotal;
+    snap.diskFree  = _cachedDiskFree;
 }
 
 #pragma mark 挂载卷
@@ -1081,6 +1128,7 @@ static double MGProcTicksToSeconds(uint64_t ticks) {
     if (!pids) return @[];
     int n = proc_listallpids(pids, (int)((capacity + 16) * sizeof(pid_t)));
     if (n <= 0) { free(pids); return @[]; }
+    _processCount = n;
 
     NSMutableArray<MGProcessInfo *> *list = [NSMutableArray arrayWithCapacity:n];
     NSMutableArray<MGProcessInfo *> *cpuList = [NSMutableArray array];

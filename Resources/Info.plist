@@ -16,10 +16,12 @@
 	<string>MonitorGent</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>MGHistorySchemaVersion</key>
+	<integer>1</integer>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.4</string>
+	<string>1.0.5</string>
 	<key>CFBundleVersion</key>
-	<string>65</string>
+	<string>66</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>

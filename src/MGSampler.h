@@ -24,9 +24,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)start;
 - (void)stop;
+/// 彻底停止：结束 timer 以及网络探针 / 频率 / 能耗子采样器（看门狗重建、退出时用）
+- (void)invalidate;
 
 /// 同步采一次（面板刚打开时用来立即刷新，不等下一个 tick）
 - (MGSnapshot *)sampleOnce;
+/// 带超时的同步采样：采样队列被阻塞时返回 nil，避免卡住主线程
+- (nullable MGSnapshot *)sampleOnceWithTimeout:(NSTimeInterval)timeout;
 
 /// 启动时的静态环境信息
 @property (nonatomic, readonly, copy) NSString *chipName;

@@ -1,3 +1,10 @@
+## 1.0.9 — 2026-12-29
+
+**修复：电路 / 接口页打开后一直显示「等待数据」**
+- 根因：面板弹出后启用数值缓动动画，`easedSnapshot` 是快照的手工字段副本，漏拷了 `powerSource`、`interfaces`（电路 / 接口页全部数据）以及 `topEnergyProcesses`、`busiestProcess`、`batterySerial`、`lowPowerMode`、`timestamp`。动画开启期间页面拿到的副本里没有电源 / 接口数据，所以两个新页面一直判定为未读取；CLI 离屏渲染不走缓动，因此此前验证没有暴露。
+- 修复：补齐所有快照字段的复制，并补齐其余漏拷字段，避免动画开启时能耗榜 / 低电量模式 / 序列号等也随之丢失。
+- 验证：`./build.sh --selftest`、`./build/MonitorGent --history-selftest`、`./verify.sh` 全部通过；安装后真实点开面板检查电路 / 接口页均有实时数据。
+
 ## 1.0.8 — 2026-12-29
 
 **模块内容去重与整理**

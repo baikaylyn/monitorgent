@@ -339,6 +339,15 @@ static double MGEaseTo(NSMutableDictionary *store, NSString *key, double target,
     d.adapterWatts = src.adapterWatts;
     d.adapterMaxWatts = src.adapterMaxWatts;
     d.adapterDesc = src.adapterDesc;
+    d.batterySerial = src.batterySerial;
+    d.lowPowerMode = src.lowPowerMode;
+    // 电路 / 接口两页的整套数据必须原样带过来，否则开面板做缓动动画时
+    // 页面拿到的是没有 powerSource / interfaces 的副本，会一直显示「等待数据」。
+    d.powerSource = src.powerSource;
+    d.interfaces = src.interfaces;
+    d.topEnergyProcesses = src.topEnergyProcesses;
+    d.busiestProcess = src.busiestProcess;
+    d.timestamp = src.timestamp;
     d.publicIP = src.publicIP;
     d.publicIPCountry = src.publicIPCountry;
     d.wifiSSID = src.wifiSSID;

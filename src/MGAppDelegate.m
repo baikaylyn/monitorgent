@@ -11,6 +11,7 @@
 #import "MGFanControl.h"
 #import "MGAnomalyToast.h"
 #import "MGLowBatteryToast.h"
+#import "MGPowerAlertToast.h"
 #import <UserNotifications/UserNotifications.h>
 #import "MGMenuPanel.h"
 #import <ServiceManagement/ServiceManagement.h>
@@ -208,6 +209,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     MGProcWatch *_procWatch;
     MGAnomalyToast *_anomalyToast;
     MGLowBatteryToast *_battToast;
+    MGPowerAlertToast *_powerToast;
+    NSString *_prevReverseSignature;
+    BOOL _hasReverseState;
     NSMutableArray<NSArray<NSNumber *> *> *_tempTrail;   // (t, °C) 近 5 分钟，算整机升温
 
     MGStatusMode _mode;
@@ -328,6 +332,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _procWatch = [[MGProcWatch alloc] init];
     _anomalyToast = [[MGAnomalyToast alloc] init];
     _battToast = [[MGLowBatteryToast alloc] init];
+    _powerToast = [[MGPowerAlertToast alloc] init];
     if (getenv("MG_LOW_BATTERY_DEMO")) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
@@ -804,6 +809,8 @@ static const CGFloat kMGStatusIconSize = 16;
 
 /// 角点优先级：降频红点 > 后台异常黄点
 - (int)statusBadge {
+    // 反向供电优先级最高：红色警示，点告警条直接跳「电路」页
+    if (_lastSnapshot.powerSource.reversePowerActive) return 1;
     if (_lastThrottle.throttled) return 1;
     MGProcAnomaly *a = _procWatch.top;
     if (a && a.score >= 50) return 2;
@@ -813,6 +820,13 @@ static const CGFloat kMGStatusIconSize = 16;
 /// 菜单栏红/黄点的一句话解释：菜单悬停提示与面板顶部告警条共用，两边说法必须一致
 - (NSString *)badgeExplanationForBadge:(int)badge {
     if (badge == 1) {
+        MGPowerSourceInfo *ps = _lastSnapshot.powerSource;
+        if (ps.reversePowerActive) {
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            for (MGPowerPortInfo *p in ps.reversePorts) [names addObject:p.name];
+            return [NSString stringWithFormat:@"反向供电 · %@ 对外供电 · 已记录",
+                    [names componentsJoinedByString:@"、"]];
+        }
         MGThrottleState *th = _lastThrottle;
         NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:@"正在降频"];
         if (th && th.reason.length) [parts addObject:th.reason];
@@ -839,6 +853,7 @@ static const CGFloat kMGStatusIconSize = 16;
     [_throttle observeSnapshot:snapshot];
     _lastThrottle = [_throttle state];
     [_alerts evaluateSnapshot:snapshot];
+    [self evaluateReversePowerWithSnapshot:snapshot];
 
     // 风扇调速：按当前模式把目标转速写进 SMC（只在已装组件且非系统自动时生效）
     [[MGFanControl shared] applySnapshot:snapshot];
@@ -930,6 +945,8 @@ static const CGFloat kMGStatusIconSize = 16;
             int b = [self statusBadge];
             _panelView.alertBadge = b;
             _panelView.alertText = [self badgeExplanationForBadge:b] ?: @"";
+            _panelView.alertTargetPage = (b == 1 && snapshot.powerSource.reversePowerActive)
+                ? MGPageCircuit : -1;
         }
         _panelView.powerHistory = _powerHistory;
         _panelView.tempHistory = _tempHistory;
@@ -2566,6 +2583,75 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
             if (err) NSLog(@"[MG] 低电量通知投递失败：%@", err.localizedDescription);
         }];
     }];
+}
+
+/// 反向供电：状态从「无」变为「有」时立即做三件事——写历史事件表、落一条告警、弹非激活通知卡。
+/// 同一组端口持续反向供电期间不重复刷屏；恢复后再次出现会重新记录与提醒。
+- (void)evaluateReversePowerWithSnapshot:(MGSnapshot *)snapshot {
+    MGPowerSourceInfo *ps = snapshot.powerSource;
+    if (!ps.available) return;   // 没读到端口角色时保持上一次状态，不误判恢复
+
+    NSString *sig = ps.reversePowerActive ? ps.reverseSignature : @"";
+    if (!_hasReverseState) {
+        _hasReverseState = YES;
+        _prevReverseSignature = @"";
+    }
+    if (sig.length == 0) {
+        _prevReverseSignature = @"";
+        return;
+    }
+    if ([sig isEqualToString:_prevReverseSignature]) return;   // 持续状态，不重复
+    _prevReverseSignature = sig;
+
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (MGPowerPortInfo *p in ps.reversePorts) [names addObject:p.name];
+    NSString *portText = [names componentsJoinedByString:@"、"];
+    NSString *detail = [NSString stringWithFormat:@"%@ 处于 Source 角色并检测到外部连接，请检查外设与线缆",
+                        portText];
+
+    // 1) 立即落盘到历史库 power_events（schema v2），同步写保证「先记录」
+    [_history recordPowerEventKind:@"reverse_power" signature:sig detail:detail];
+    // 2) 同时落一条告警（历史页告警列表 + 今日条数 + 可选系统通知）
+    [_alerts emitExternalRule:MGAlertRuleReversePower detail:detail];
+    // 3) 非激活弹窗：不管面板是否打开都弹，点击打开电路页
+    __weak typeof(self) weakSelf = self;
+    [_powerToast showWithTitle:@"检测到反向供电" detail:detail recorded:YES
+                    anchorView:_statusItem.button
+                        onOpen:^{ [weakSelf openCircuitPage:nil]; }];
+    [self postReversePowerSystemNotification:detail];
+    NSLog(@"[MG] 反向供电：%@", detail);
+}
+
+- (void)postReversePowerSystemNotification:(NSString *)detail {
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier;
+    NSString *exe = [[NSBundle mainBundle] executablePath] ?: @"";
+    if (!bid.length || ![exe containsString:@".app/"]) return;
+
+    UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+    content.title = @"检测到反向供电";
+    content.body = detail ?: @"端口出现反向供电，已记录";
+    content.sound = [UNNotificationSound defaultSound];
+    NSString *ident = [NSString stringWithFormat:@"mg-reverse-power-%.0f",
+                       [NSDate timeIntervalSinceReferenceDate]];
+    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident
+                                                                     content:content trigger:nil];
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+                          completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted) return;
+        [center addNotificationRequest:req withCompletionHandler:^(NSError *err) {
+            if (err) NSLog(@"[MG] 反向供电系统通知投递失败：%@", err.localizedDescription);
+        }];
+    }];
+}
+
+- (void)openCircuitPage:(id)sender {
+    _panelView.page = MGPageCircuit;
+    if (!_popover.isShown) {
+        [self togglePopover];
+    } else {
+        [self resizePanelToFit];
+    }
 }
 
 - (void)openHistoryPage:(id)sender {

@@ -295,7 +295,7 @@ BOOL MGRunPageVisibilitySelfTest(void) {
             break;
         }
     }
-    if (ok) printf("  ✓ 无风扇 6 页 / 有风扇 7 页，顺序不变\n");
+    if (ok) printf("  ✓ 无风扇 / 有风扇均显示全部 %ld 页（含电路、接口），顺序不变\n", (long)MGPageCount);
     return ok;
 }
 
@@ -797,14 +797,28 @@ int MGMainHistorySelfTest(void) {
         BOOL throttle = [MGThrottle runSelfTest];
         BOOL alerts = [MGAlerts runSelfTest];
         BOOL spike = [MGSpikeFilter runSelfTest];
+        // 电路 / 反向供电判据自检：正常样例不误报、反向样例命中且能给出端口签名
+        MGPowerSourceInfo *normal = [MGPowerSource fixtureNormal];
+        MGPowerSourceInfo *rev = [MGPowerSource fixtureReversePower];
+        BOOL power = normal.available && !normal.reversePowerActive &&
+                     rev.reversePowerActive && [rev.reverseSignature isEqualToString:@"2"] &&
+                     rev.reversePorts.count == 1 && [rev.reversePorts.firstObject.name isEqualToString:@"USB-C @2"];
+        if (power) {
+            MGPowerSourceInfo *live = [MGPowerSource readPowerSource];
+            printf("电路自检: ✓ 通过（本机端口 %lu 路，角色 %s，反向供电=%s）\n",
+                   (unsigned long)live.ports.count, live.roleSummary.UTF8String,
+                   live.reversePowerActive ? "是" : "否");
+        } else {
+            printf("电路自检: ✗ 反向供电判据或样例错误\n");
+        }
 
-        if (history && throttle && alerts && spike) {
-            printf("四大模块自检: ✓ 全部通过\n");
+        if (history && throttle && alerts && spike && power) {
+            printf("五大模块自检: ✓ 全部通过\n");
             return 0;
         }
-        printf("四大模块自检: ✗ 历史=%s 降频=%s 告警=%s 尖峰=%s\n",
+        printf("五大模块自检: ✗ 历史=%s 降频=%s 告警=%s 尖峰=%s 电路=%s\n",
                history ? "ok" : "fail", throttle ? "ok" : "fail",
-               alerts ? "ok" : "fail", spike ? "ok" : "fail");
+               alerts ? "ok" : "fail", spike ? "ok" : "fail", power ? "ok" : "fail");
         return 1;
     }
 }

@@ -19,6 +19,8 @@ typedef NS_ENUM(NSInteger, MGPage) {
     MGPageSensors,        // 传感器分组统计 / 系统信息
     MGPageHistory,        // 历史回看 / 降频 / 告警
     MGPageFan,            // 风扇（所有机型都显示；无风扇机型页内提示无风扇）
+    MGPageCircuit,        // 电路检测：供电输入 / 整机功耗 / 端口保护 / 反向供电
+    MGPagePorts,          // 接口检测：雷电 / USB-C / 扩展坞预算 / USB 设备树
     MGPageCount
 };
 
@@ -92,6 +94,8 @@ NSString *MGPageTitle(MGPage page);
 /// 菜单栏右上角那个红/黄点就是它——点开面板第一眼要能读到「是什么问题」，点一下跳「历史」页。
 @property (nonatomic) NSInteger alertBadge;
 @property (nonatomic, copy) NSString *alertText;
+/// 点顶部告警条跳到哪一页；-1 = 默认跳「历史」页，反向供电告警指向「电路」页
+@property (nonatomic) NSInteger alertTargetPage;
 
 /// 「历史」页长期档案：tempMax(7 天每日最高温) / health(30 天电池健康度) / cycle / rawMax
 @property (nonatomic, copy) NSDictionary<NSString *, id> *historyDailyBoard;

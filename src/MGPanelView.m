@@ -31,6 +31,8 @@ NSString *MGPageTitle(MGPage page) {
         case MGPageSensors:  return @"传感器";
         case MGPageHistory:  return @"历史";
         case MGPageFan:      return @"风扇";
+        case MGPageCircuit:  return @"电路";
+        case MGPagePorts:    return @"接口";
         default:             return @"";
     }
 }
@@ -75,6 +77,8 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
         _hasMouse = NO;
         _scrollPhase = 1;
         _pillReady = NO;
+        _pillRow = -1;
+        _alertTargetPage = -1;
         _heroT = 1;
         _refreshInterval = 1.0;
         _maxHeight = 0;
@@ -766,8 +770,14 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
 
     // 告警条：点一下跳到「历史」页看这件事的详情
     if (_alertBadge > 0 && !NSIsEmptyRect(_alertRect) && NSPointInRect(p, _alertRect)) {
-        BOOL hasHistory = [[self orderedVisiblePages] containsObject:@(MGPageHistory)];
-        MGPage target = hasHistory ? MGPageHistory : MGPageOverview;
+        NSArray<NSNumber *> *vis = [self orderedVisiblePages];
+        MGPage target = MGPageHistory;
+        if (_alertTargetPage >= 0 && _alertTargetPage < MGPageCount &&
+            [vis containsObject:@(_alertTargetPage)]) {
+            target = (MGPage)_alertTargetPage;
+        } else if (![vis containsObject:@(MGPageHistory)]) {
+            target = MGPageOverview;
+        }
         if (_page != target) {
             _page = target;
             [_cardRects removeAllObjects];
@@ -1051,63 +1061,83 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
     }
 
     // ================= 页签 =================
+    // 第一排保留原有页面（概览…风扇），第二排只放「电路」「接口」；两排都沿用同一胶囊轨。
+    // 两页都被用户在右键菜单关掉时，退回单排旧布局，不占多余额外高度。
     {
-        NSRect track = NSMakeRect(x0, y, cw, kMGTabH);
-        if (draw) {
-            NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track xRadius:10 yRadius:10];
-            [MGTrackFill() setFill];
-            [tp fill];
-        }
-
-        NSArray<NSString *> *titles = @[@"概览", @"内存", @"电池", @"I/O", @"传感器", @"历史"];
-        (void)titles;
         NSArray<NSNumber *> *pages = [self orderedVisiblePages];
-        CGFloat segW = cw / MAX(1.0, (CGFloat)pages.count);
+        NSMutableArray<NSNumber *> *row0 = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *row1 = [NSMutableArray array];
+        for (NSNumber *n in pages) {
+            if (n.integerValue < MGPageCircuit) [row0 addObject:n];
+            else [row1 addObject:n];
+        }
         for (int i = 0; i < MGPageCount; i++) _tabRects[i] = NSZeroRect;
-        for (NSUInteger k = 0; k < pages.count; k++) {
-            _tabRects[pages[k].integerValue] = NSMakeRect(x0 + segW * k, y, segW, kMGTabH);
-        }
 
-        if (draw) {
-            // 选中指示器用弹簧定位，切页时在几个页签之间滑过去
-            CGFloat targetX = _tabRects[_page].origin.x + 3;
-            if (!_pillReady) { _pillX = targetX; _pillReady = YES; }
-
-            for (NSUInteger k = 0; k < pages.count; k++) {
-                NSInteger pg = pages[k].integerValue;
-                BOOL selected = (_page == (MGPage)pg);
-                BOOL hovered = (_hoverTab == pg);
-                if (!hovered || selected) continue;
-                NSRect pill = NSInsetRect(_tabRects[pg], 3, 3);
-                NSBezierPath *pp = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:8 yRadius:8];
-                [MGSelHover() setFill];
-                [pp fill];
+        NSArray<NSArray<NSNumber *> *> *rows = row1.count ? @[row0, row1] : @[row0];
+        for (NSUInteger rowIdx = 0; rowIdx < rows.count; rowIdx++) {
+            NSArray<NSNumber *> *items = rows[rowIdx];
+            if (!items.count) continue;
+            NSRect track = NSMakeRect(x0, y, cw, kMGTabH);
+            if (draw) {
+                NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track xRadius:10 yRadius:10];
+                [MGTrackFill() setFill];
+                [tp fill];
             }
 
-            NSRect selPill = NSMakeRect(_pillX, y + 3, segW - 6, kMGTabH - 6);
-            NSBezierPath *sp = [NSBezierPath bezierPathWithRoundedRect:selPill xRadius:8 yRadius:8];
-            NSShadow *shadow = [[NSShadow alloc] init];
-            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.28];
-            shadow.shadowBlurRadius = 3;
-            shadow.shadowOffset = NSMakeSize(0, 1);
-            [NSGraphicsContext saveGraphicsState];
-            [shadow set];
-            [MGAccentSystemTint() setFill];
-            [sp fill];
-            [NSGraphicsContext restoreGraphicsState];
-
-            for (NSUInteger k = 0; k < pages.count; k++) {
-                NSInteger pg = pages[k].integerValue;
-                BOOL selected = (_page == (MGPage)pg);
-                NSRect seg = _tabRects[pg];
-                MGDrawText(MGPageTitle((MGPage)pg),
-                           NSMakeRect(seg.origin.x, y + 6, seg.size.width, 15), 11,
-                           selected ? [NSColor labelColor] : MGSecondary(),
-                           selected ? NSFontWeightSemibold : NSFontWeightMedium,
-                           NSTextAlignmentCenter, NO);
+            CGFloat segW = cw / MAX(1.0, (CGFloat)items.count);
+            for (NSUInteger k = 0; k < items.count; k++) {
+                _tabRects[items[k].integerValue] = NSMakeRect(x0 + segW * k, y, segW, kMGTabH);
             }
+
+            if (draw) {
+                BOOL selectedInRow = [items containsObject:@(_page)];
+                if (selectedInRow) {
+                    if (_pillRow != (NSInteger)rowIdx) {
+                        _pillReady = NO;
+                        _pillRow = (NSInteger)rowIdx;
+                    }
+                    CGFloat targetX = _tabRects[_page].origin.x + 3;
+                    if (!_pillReady) { _pillX = targetX; _pillReady = YES; }
+
+                    for (NSUInteger k = 0; k < items.count; k++) {
+                        NSInteger pg = items[k].integerValue;
+                        BOOL selected = (_page == (MGPage)pg);
+                        BOOL hovered = (_hoverTab == pg);
+                        if (!hovered || selected) continue;
+                        NSRect pill = NSInsetRect(_tabRects[pg], 3, 3);
+                        NSBezierPath *pp = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:8 yRadius:8];
+                        [MGSelHover() setFill];
+                        [pp fill];
+                    }
+
+                    NSRect selPill = NSMakeRect(_pillX, y + 3, segW - 6, kMGTabH - 6);
+                    NSBezierPath *sp = [NSBezierPath bezierPathWithRoundedRect:selPill xRadius:8 yRadius:8];
+                    NSShadow *shadow = [[NSShadow alloc] init];
+                    shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.28];
+                    shadow.shadowBlurRadius = 3;
+                    shadow.shadowOffset = NSMakeSize(0, 1);
+                    [NSGraphicsContext saveGraphicsState];
+                    [shadow set];
+                    [MGAccentSystemTint() setFill];
+                    [sp fill];
+                    [NSGraphicsContext restoreGraphicsState];
+                }
+
+                for (NSUInteger k = 0; k < items.count; k++) {
+                    NSInteger pg = items[k].integerValue;
+                    BOOL selected = (_page == (MGPage)pg);
+                    NSRect seg = _tabRects[pg];
+                    MGDrawText(MGPageTitle((MGPage)pg),
+                               NSMakeRect(seg.origin.x, y + 6, seg.size.width, 15), 11,
+                               selected ? [NSColor labelColor] : MGSecondary(),
+                               selected ? NSFontWeightSemibold : NSFontWeightMedium,
+                               NSTextAlignmentCenter, NO);
+                }
+            }
+            y += kMGTabH;
+            if (rowIdx == 0 && rows.count > 1) y += 6;
         }
-        y = NSMaxY(track) + kMGGap;
+        y += kMGGap;
     }
 
     // ================= 各页内容 =================
@@ -1136,6 +1166,8 @@ static void MGDrawCardHoverRing(NSRect rect, NSColor *tint, CGFloat t) {
         case MGPageSensors:  y = [self layoutSensorsAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageHistory:  y = [self layoutHistoryAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         case MGPageFan:      y = [self layoutFanAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
+        case MGPageCircuit:  y = [self layoutCircuitAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
+        case MGPagePorts:    y = [self layoutPortsAt:y x0:x0 cw:cw innerW:innerW s:s draw:draw]; break;
         default: break;
     }
 

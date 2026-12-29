@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MonitorGent · 电路 / 接口 页设计预览</title>
+<style>
+  /* ===== 基础变量：对齐 MGPanelView（360px、18px 卡片、胶囊页签） ===== */
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --desk: #0e0f11;
+    --desk-glow: rgba(76, 194, 224, .10);
+    --panel: #1b1c1f;
+    --panel-border: rgba(255, 255, 255, .08);
+    --panel-shadow: 0 28px 70px rgba(0, 0, 0, .52);
+    --card: rgba(255, 255, 255, .09);
+    --card-border: rgba(255, 255, 255, .11);
+    --card-hover-border: rgba(255, 255, 255, .18);
+    --track: rgba(255, 255, 255, .10);
+    --hover: rgba(255, 255, 255, .06);
+    --divider: rgba(255, 255, 255, .16);
+    --dash: rgba(255, 255, 255, .12);
+    --text: rgba(255, 255, 255, .96);
+    --secondary: rgba(255, 255, 255, .66);
+    --tertiary: rgba(255, 255, 255, .44);
+    --accent: #0a84ff;
+    --choice-bg: #0a84ff;
+    --power: #4cc2e0;
+    --batt: #52c778;
+    --warm: #faa63d;
+    --danger: #f25a5c;
+    --violet: #a885f2;
+    --ok-text: #6bdd8e;
+    --bad-text: #ff7b7d;
+    --menu-bg: #141518;
+    --menu-border: rgba(255, 255, 255, .10);
+    --menu-row-hover: rgba(255, 255, 255, .07);
+    --badge-bg: rgba(76, 194, 224, .13);
+    --badge-border: rgba(76, 194, 224, .26);
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+    --desk: #e7e8eb;
+    --desk-glow: rgba(255, 255, 255, .72);
+    --panel: #ededf0;
+    --panel-border: rgba(0, 0, 0, .08);
+    --panel-shadow: 0 24px 60px rgba(0, 0, 0, .16);
+    --card: rgba(255, 255, 255, .68);
+    --card-border: rgba(0, 0, 0, .055);
+    --card-hover-border: rgba(0, 0, 0, .12);
+    --track: rgba(0, 0, 0, .07);
+    --hover: rgba(0, 0, 0, .045);
+    --divider: rgba(0, 0, 0, .13);
+    --dash: rgba(0, 0, 0, .11);
+    --text: rgba(0, 0, 0, .86);
+    --secondary: rgba(0, 0, 0, .60);
+    --tertiary: rgba(0, 0, 0, .44);
+    --accent: #007aff;
+    --choice-bg: #007aff;
+    --power: #159fbd;
+    --batt: #2c9f56;
+    --warm: #c47a10;
+    --danger: #d43d3f;
+    --violet: #7b5bd6;
+    --ok-text: #1e8b49;
+    --bad-text: #c93436;
+    --menu-bg: #fbfbfc;
+    --menu-border: rgba(0, 0, 0, .10);
+    --menu-row-hover: rgba(0, 0, 0, .05);
+    --badge-bg: rgba(21, 159, 189, .10);
+    --badge-border: rgba(21, 159, 189, .22);
+  }
+
+
+  /* ===== 反向供电即时弹窗（模拟原生非激活 NSPanel toast） ===== */
+  .power-toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    width: 316px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--panel);
+    border: 1px solid rgba(242, 90, 92, .42);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .42), 0 0 0 1px rgba(255, 255, 255, .04) inset;
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    opacity: 0;
+    transform: translateY(10px) scale(.98);
+    pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+    z-index: 30;
+  }
+  body.fault-on .power-toast { opacity: 1; transform: none; }
+  .power-toast .pt-dot {
+    width: 26px; height: 26px; flex: 0 0 26px; border-radius: 50%;
+    background: rgba(242, 90, 92, .16); color: var(--danger);
+    display: grid; place-items: center; margin-top: 1px;
+  }
+  .power-toast .pt-dot svg { width: 15px; height: 15px; }
+  .power-toast .pt-main { min-width: 0; flex: 1; }
+  .power-toast .pt-top { display: flex; align-items: center; gap: 6px; }
+  .power-toast .pt-title { font-size: 12.5px; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+  .power-toast .pt-tag {
+    font-size: 9.5px; font-weight: 700; color: var(--bad-text);
+    background: rgba(242, 90, 92, .12); border: 1px solid rgba(242, 90, 92, .24);
+    border-radius: 5px; padding: 1px 5px;
+  }
+  .power-toast .pt-body { font-size: 11px; line-height: 1.45; color: var(--secondary); margin-top: 3px; }
+  .power-toast .pt-foot { font-size: 10px; color: var(--tertiary); margin-top: 6px; }
+  .power-toast .pt-link { font-size: 10.5px; color: var(--bad-text); font-weight: 600; white-space: nowrap; margin-top: 2px; }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    padding: 28px 20px 44px;
+    background:
+      radial-gradient(900px 420px at 50% -12%, var(--desk-glow), transparent 72%),
+      var(--desk);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+                 "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    transition: background .22s ease, color .22s ease;
+  }
+
+  .page { max-width: 1080px; margin: 0 auto; }
+
+  /* ===== 顶部预览控制条（不属于 App 本体） ===== */
+  .preview-bar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    margin-bottom: 26px;
+  }
+  .eyebrow {
+    font-size: 9px;
+    font-weight: 650;
+    letter-spacing: 1.3px;
+    color: var(--tertiary);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .preview-title h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: .1px;
+  }
+  .preview-title p {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--secondary);
+  }
+  .preview-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pbtn {
+    appearance: none;
+    border: 1px solid var(--panel-border);
+    background: var(--panel);
+    color: var(--secondary);
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .pbtn:hover { border-color: var(--divider); color: var(--text); }
+  .pbtn.on {
+    color: var(--danger);
+    border-color: rgba(242, 90, 92, .42);
+    background: rgba(242, 90, 92, .09);
+  }
+  .pdot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: currentColor;
+    opacity: .8;
+  }
+  .pbtn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ===== 面板舞台：原生 360px 宽度，两页并排 ===== */
+  .stage {
+    display: grid;
+    grid-template-columns: repeat(2, 360px);
+    gap: 34px;
+    justify-content: center;
+    align-items: start;
+  }
+  .panel-col { width: 360px; }
+  .panel-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 3px 7px;
+    font-size: 9.5px;
+    letter-spacing: .35px;
+    color: var(--tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  .panel-label b { font-weight: 600; color: var(--secondary); }
+
+  .panel {
+    width: 360px;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 12px 12px 9px;
+    box-shadow: var(--panel-shadow);
+    position: relative;
+    overflow: hidden;
+    transition: background .22s ease, border-color .22s ease;
+  }
+
+  /* 顶栏：图标 + 名称 + 机器信息 */
+  .apphead {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 24px;
+    padding: 0 2px;
+    margin-bottom: 8px;
+  }
+  .appicon {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: block;
+    flex: none;
+  }
+  .appname {
+    font-size: 12.5px;
+    font-weight: 650;
+    letter-spacing: .15px;
+  }
+  .appmeta {
+    margin-left: auto;
+    font-size: 9.5px;
+    color: var(--tertiary);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 页签：原生 26px 胶囊轨 + 第二排两等分 */
+  .tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .tabrow {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    height: 26px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--track);
+  }
+  .tabrow.row2 { grid-template-columns: repeat(2, 1fr); }
+  .tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--secondary);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    height: 20px;
+    border-radius: 8px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    letter-spacing: .1px;
+  }
+  .tab.clickable { cursor: pointer; transition: background .14s ease, color .14s ease; }
+  .tab.clickable:hover { background: var(--hover); color: var(--text); }
+  .tab.on {
+    background: var(--choice-bg);
+    color: #fff;
+    font-weight: 650;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .30);
+  }
+
+  /* ===== 页面内容 ===== */
+  .pane { display: none; }
+  .pane.on { display: block; animation: paneIn .18s ease-out; }
+  @keyframes paneIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 18px;
+    padding: 14px;
+    margin-bottom: 10px;
+    transition: background .2s ease, border-color .16s ease;
+  }
+  .card:hover { border-color: var(--card-hover-border); }
+  .card:last-child { margin-bottom: 0; }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 9px;
+  }
+  .card-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--secondary);
+    letter-spacing: .2px;
+    white-space: nowrap;
+  }
+  .card-sub {
+    font-size: 10px;
+    color: var(--tertiary);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hero {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    gap: 0;
+  }
+  .hero-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    margin-right: 8px;
+    flex: none;
+  }
+  .hero-num {
+    font-size: 26px;
+    font-weight: 650;
+    line-height: 30px;
+    letter-spacing: -.4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hero-unit {
+    align-self: flex-end;
+    margin-left: 3px;
+    padding-bottom: 4px;
+    font-size: 11px;
+    font-weight: 550;
+    color: var(--secondary);
+  }
+  .hero-side {
+    margin-left: auto;
+    align-self: flex-start;
+    padding-top: 8px;
+    font-size: 10px;
+    color: var(--tertiary);
+    white-space: nowrap;
+  }
+
+  .meter {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--track);
+    overflow: hidden;
+    margin: 10px 0 5px;
+  }
+  .meter > i { display: block; height: 100%; border-radius: 3px; }
+  .meter-note {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 9.5px;
+    line-height: 1.4;
+    color: var(--tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rows { margin-top: 8px; }
+  .row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+  .row + .row { border-top: 1px dashed var(--dash); }
+  .row > span { color: var(--secondary); flex: none; }
+  .row > b {
+    color: var(--text);
+    font-weight: 600;
+    text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .row > b.bad { color: var(--bad-text); }
+  .row > b.ok { color: var(--ok-text); }
+
+  .state-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 1px 0 4px;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.4;
+  }
+  .state-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .state-dot.ok {
+    background: var(--batt);
+    box-shadow: 0 0 0 3px rgba(82, 199, 120, .14);
+  }
+  .state-dot.bad {
+    background: var(--danger);
+    box-shadow: 0 0 0 3px rgba(242, 90, 92, .15);
+  }
+  .state-line.bad { color: var(--bad-text); }
+  .state-desc {
+    font-size: 10px;
+    line-height: 1.55;
+    color: var(--tertiary);
+  }
+
+  /* 端口 / 设备行：对齐 I/O 蓝牙行的圆形图标 + 主副文案 + 右侧值 */
+  .port-list { margin-top: 1px; }
+  .port-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+  }
+  .port-row + .port-row { border-top: 1px dashed var(--dash); }
+  .port-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    flex: none;
+    display: grid;
+    place-items: center;
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+    color: var(--power);
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .port-badge svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .port-row.muted .port-badge {
+    background: var(--track);
+    border-color: var(--divider);
+    color: var(--tertiary);
+  }
+  .port-main { flex: 1; min-width: 0; }
+  .port-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .port-row.muted .port-title { color: var(--secondary); }
+  .port-desc {
+    margin-top: 2px;
+    font-size: 9.5px;
+    line-height: 1.45;
+    color: var(--tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .port-power {
+    flex: none;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .port-power b {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 650;
+    line-height: 1.35;
+  }
+  .port-row.muted .port-power b { color: var(--secondary); }
+  .port-power span {
+    display: block;
+    margin-top: 2px;
+    font-size: 9px;
+    line-height: 1.3;
+    color: var(--tertiary);
+    white-space: nowrap;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    font-size: 8.5px;
+    font-weight: 650;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--divider);
+    letter-spacing: .1px;
+    white-space: nowrap;
+  }
+  .tag.ok {
+    color: var(--ok-text);
+    background: rgba(82, 199, 120, .10);
+    border-color: rgba(82, 199, 120, .32);
+  }
+  .tag.info {
+    color: var(--power);
+    background: var(--badge-bg);
+    border-color: var(--badge-border);
+  }
+  .tag.muted {
+    color: var(--tertiary);
+    background: var(--track);
+  }
+
+  /* 设备树 */
+  .tree { margin-top: 1px; }
+  .dev {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+  }
+  .dev + .dev { border-top: 1px dashed var(--dash); }
+  .dev.ind1 {
+    margin-left: 8px;
+    padding-left: 11px;
+    border-left: 1px solid var(--divider);
+  }
+  .dev.ind2 {
+    margin-left: 18px;
+    padding-left: 11px;
+    border-left: 1px solid var(--divider);
+  }
+  .dev-main { flex: 1; min-width: 0; }
+  .dev-main b {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dev-main span {
+    display: block;
+    margin-top: 1px;
+    font-size: 9.5px;
+    line-height: 1.35;
+    color: var(--tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dev-right {
+    flex: none;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .dev-right b { display: block; font-size: 10.5px; font-weight: 600; line-height: 1.35; }
+  .dev-right span { display: block; margin-top: 1px; font-size: 9px; color: var(--tertiary); line-height: 1.3; }
+
+  .card-note {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--dash);
+    font-size: 9.5px;
+    line-height: 1.55;
+    color: var(--tertiary);
+  }
+
+  /* 顶部告警条：仅故障态出现，形式对齐原生 alert strip */
+  .alert {
+    display: none;
+    align-items: center;
+    gap: 7px;
+    min-height: 26px;
+    padding: 5px 9px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(242, 90, 92, .36);
+    background: rgba(242, 90, 92, .11);
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--secondary);
+  }
+  body.fault-on .alert { display: flex; }
+  .alert-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex: none; }
+  .alert-msg {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .alert-msg b { color: var(--bad-text); font-weight: 650; }
+  .alert-link { flex: none; color: var(--bad-text); font-weight: 650; white-space: nowrap; }
+
+  .fault-only { display: none !important; }
+  body.fault-on .normal-only { display: none !important; }
+  body.fault-on .fault-only.inline { display: inline !important; }
+  body.fault-on .fault-only.flex { display: flex !important; }
+  body.fault-on .fault-only.block { display: block !important; }
+
+  .panel-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 3px 1px;
+    font-size: 9.5px;
+    color: var(--tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ===== 底部设计约定 + 右键菜单新增项预览 ===== */
+  .spec {
+    max-width: 920px;
+    margin: 38px auto 0;
+    display: grid;
+    grid-template-columns: 1fr 270px;
+    gap: 30px;
+    align-items: start;
+  }
+  .spec-copy h2 {
+    margin: 0 0 12px;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: .1px;
+  }
+  .spec-copy ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 9px;
+  }
+  .spec-copy li {
+    position: relative;
+    padding-left: 14px;
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: var(--secondary);
+  }
+  .spec-copy li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: .62em;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--power);
+    opacity: .85;
+  }
+  .spec-copy li b { color: var(--text); font-weight: 600; }
+
+  .menu-mock {
+    width: 270px;
+    background: var(--menu-bg);
+    border: 1px solid var(--menu-border);
+    border-radius: 12px;
+    padding: 10px 6px 8px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .22);
+    font-size: 11.5px;
+  }
+  .menu-title {
+    font-size: 9.5px;
+    color: var(--tertiary);
+    padding: 0 10px 8px;
+    letter-spacing: .3px;
+  }
+  .menu-section {
+    padding: 5px 10px 4px;
+    font-size: 9.5px;
+    color: var(--tertiary);
+    letter-spacing: .3px;
+  }
+  .menu-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 27px;
+    padding: 0 10px;
+    border-radius: 7px;
+    color: var(--text);
+  }
+  .menu-row:hover { background: var(--menu-row-hover); }
+  .menu-row .check { color: var(--accent); font-size: 13px; font-weight: 650; }
+  .menu-row .check.dim {
+    color: var(--tertiary);
+    font-size: 9px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .menu-sep {
+    height: 1px;
+    background: var(--divider);
+    margin: 6px 10px;
+  }
+
+  @media (max-width: 800px) {
+    body { padding: 20px 12px 34px; }
+    .stage { grid-template-columns: 360px; gap: 26px; }
+    .panel-col { width: 360px; margin: 0 auto; }
+    .spec { grid-template-columns: 1fr; max-width: 360px; }
+    .menu-mock { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="page">
+  <header class="preview-bar">
+    <div class="preview-title">
+      <div class="eyebrow">MonitorGent · Design Preview</div>
+      <h1>电路检测 / 接口检测</h1>
+      <p>沿用原生 360 px 面板、胶囊页签、卡片圆角与配色 · 双排页签 · 深色 / 浅色预览</p>
+    </div>
+    <div class="preview-actions">
+      <button class="pbtn" id="faultBtn" type="button" aria-pressed="false">
+        <span class="pdot"></span>反向供电告警预览
+      </button>
+      <button class="pbtn" id="themeBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6"/></svg>
+        <span id="themeLabel">浅色预览</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="panel-col">
+      <div class="panel-label"><span><b>新增页 01</b> · 电路检测</span><span>360 px 原宽</span></div>
+      <div class="panel" data-initial="circuit">
+        <div class="apphead">
+          <img class="appicon" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/JDrzbFBoRo1Am6xNRBncVSGgnvf" alt="MonitorGent">
+          <span class="appname">MonitorGent</span>
+          <span class="appmeta">Apple M4 · 16 GB</span>
+        </div>
+        <div class="tabs">
+          <div class="tabrow row1" aria-label="原有页面">
+            <span class="tab">概览</span>
+            <span class="tab">内存</span>
+            <span class="tab">电池</span>
+            <span class="tab">I/O</span>
+            <span class="tab">传感器</span>
+            <span class="tab">历史</span>
+            <span class="tab">风扇</span>
+          </div>
+          <div class="tabrow row2" aria-label="新增页面">
+            <button class="tab clickable" type="button" data-goto="circuit">电路</button>
+            <button class="tab clickable" type="button" data-goto="ports">接口</button>
+          </div>
+        </div>
+        <div class="pane-host"></div>
+        <div class="panel-foot"><span>刷新 1.0s</span><span>设计稿 · 右键更多</span></div>
+      </div>
+    </section>
+
+    <section class="panel-col">
+      <div class="panel-label"><span><b>新增页 02</b> · 接口检测</span><span>360 px 原宽</span></div>
+      <div class="panel" data-initial="ports">
+        <div class="apphead">
+          <img class="appicon" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/JDrzbFBoRo1Am6xNRBncVSGgnvf" alt="MonitorGent">
+          <span class="appname">MonitorGent</span>
+          <span class="appmeta">Apple M4 · 16 GB</span>
+        </div>
+        <div class="tabs">
+          <div class="tabrow row1" aria-label="原有页面">
+            <span class="tab">概览</span>
+            <span class="tab">内存</span>
+            <span class="tab">电池</span>
+            <span class="tab">I/O</span>
+            <span class="tab">传感器</span>
+            <span class="tab">历史</span>
+            <span class="tab">风扇</span>
+          </div>
+          <div class="tabrow row2" aria-label="新增页面">
+            <button class="tab clickable" type="button" data-goto="circuit">电路</button>
+            <button class="tab clickable" type="button" data-goto="ports">接口</button>
+          </div>
+        </div>
+        <div class="pane-host"></div>
+        <div class="panel-foot"><span>刷新 1.0s</span><span>设计稿 · 右键更多</span></div>
+      </div>
+    </section>
+  </main>
+
+  <section class="spec">
+    <div class="spec-copy">
+      <div class="eyebrow">Design Notes</div>
+      <h2>沿用现有交互，不另起一套视觉</h2>
+      <ul>
+        <li><b>页签：</b>第一排保持原 7 页不动，第二排仅放「电路」「接口」；沿用同一 26 px 胶囊轨、选中态与滑动指示器，避免 9 个页签挤在一行。</li>
+        <li><b>自定义显示：</b>沿用右键菜单「面板显示」，新增两个页面开关与卡片子项；雷电台在无连接时默认隐藏，不在面板里新增浮层。</li>
+        <li><b>反向供电即时响应：</b>一旦检测到反向供电：① 立即写入历史库独立事件表并落一条告警；② 菜单栏图标下方弹出非激活通知卡（不改焦点、自动收起，点击跳到电路页）；③ 菜单栏亮红点、面板顶部出现告警条。状态持续期间不重复刷屏，恢复后再次出现会再次提醒。</li>
+        <li><b>状态与告警：</b>正常时不显示常驻横幅；只有反向供电或端口保护计数异常时，才出现顶部告警条并可直接跳到电路页。</li>
+        <li><b>布局语言：</b>大数字 + 语义色圆点、6 px 进度条、虚线分隔键值行、28 px 圆形端口行；与现有电池页、I/O 蓝牙卡保持同一套节奏。</li>
+      </ul>
+    </div>
+
+    <div class="menu-mock" aria-label="右键菜单新增项示意">
+      <div class="menu-title">右键 · 面板显示（新增项示意）</div>
+      <div class="menu-section">显示的页面</div>
+      <div class="menu-row"><span>概览</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>电池</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>电路</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>接口</span><span class="check">✓</span></div>
+      <div class="menu-sep"></div>
+      <div class="menu-section">电路页卡片</div>
+      <div class="menu-row"><span>供电输入</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>整机功耗</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>端口供电与保护</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>反向供电检测</span><span class="check">✓</span></div>
+      <div class="menu-sep"></div>
+      <div class="menu-section">接口页卡片</div>
+      <div class="menu-row"><span>雷电 / USB4</span><span class="check dim">无连接时隐藏</span></div>
+      <div class="menu-row"><span>USB-C 端口</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>扩展坞供电预算</span><span class="check">✓</span></div>
+      <div class="menu-row"><span>设备树与功耗</span><span class="check">✓</span></div>
+    </div>
+  </section>
+
+<div class="power-toast" role="alert" aria-live="assertive">
+  <span class="pt-dot" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></svg>
+  </span>
+  <div class="pt-main">
+    <div class="pt-top"><span class="pt-title">检测到反向供电</span><span class="pt-tag">已立即记录</span></div>
+    <div class="pt-body">USB-C @2 处于 Source 角色并检测到外部连接，请检查外接设备与线缆。</div>
+    <div class="pt-foot">已写入历史库 · 告警记录 · 刚刚</div>
+  </div>
+  <span class="pt-link">查看电路 ›</span>
+</div>
+
+</div>
+
+<!-- ===== 模板：电路检测 ===== -->
+<template id="tpl-circuit">
+  <div class="pane" data-pane="circuit">
+    <div class="alert" role="status">
+      <span class="alert-dot"></span>
+      <span class="alert-msg"><b>检测到反向供电</b> · USB-C @2 处于 Source 角色</span>
+      <span class="alert-link">查看 ›</span>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">供电输入</span>
+        <span class="card-sub">PD 第 5 档 · 20 V</span>
+      </div>
+      <div class="hero">
+        <span class="hero-dot" style="background:var(--power)"></span>
+        <span class="hero-num">70</span><span class="hero-unit">W</span>
+        <span class="hero-side">适配器锁定</span>
+      </div>
+      <div class="rows">
+        <div class="row"><span>当前协商</span><b>20.0 V × 3.49 A</b></div>
+        <div class="row"><span>可用 PD 档位</span><b>5 / 9 / 12 / 15 / 20 V</b></div>
+        <div class="row"><span>适配器</span><b>pd charger · 0xe000400a</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">整机功耗</span>
+        <span class="card-sub">PowerTelemetryData</span>
+      </div>
+      <div class="hero">
+        <span class="hero-dot" style="background:var(--power)"></span>
+        <span class="hero-num">12.69</span><span class="hero-unit">W</span>
+        <span class="hero-side">电池 0 W</span>
+      </div>
+      <div class="meter">
+        <i style="width:18%;background:linear-gradient(90deg,var(--power),rgba(121,220,239,.72))"></i>
+      </div>
+      <div class="meter-note"><span>占适配器 70 W</span><span>余量 57.3 W</span></div>
+      <div class="rows">
+        <div class="row"><span>电池状态</span><b class="ok">AC 直供 · 未充电</b></div>
+        <div class="row"><span>电池净功率</span><b>0.00 W</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">端口供电与保护</span>
+        <span class="card-sub">2 口 · 保护计数正常</span>
+      </div>
+      <div class="port-list">
+        <div class="port-row">
+          <span class="port-badge">1</span>
+          <div class="port-main">
+            <div class="port-title">USB-C @1 <span class="tag info">Sink</span></div>
+            <div class="port-desc">PDP 15 W · Vconn 75 mW · FET 0x82</div>
+          </div>
+          <div class="port-power"><b>0.11 W</b><span>过流 / 短路 0</span></div>
+        </div>
+        <div class="port-row">
+          <span class="port-badge">2</span>
+          <div class="port-main">
+            <div class="port-title">USB-C @2 <span class="tag info">Sink</span></div>
+            <div class="port-desc">PDP 7.5 W · Vconn 90 mW · FET 0x8c</div>
+          </div>
+          <div class="port-power"><b>3.26 W</b><span>过流 / 短路 0</span></div>
+        </div>
+      </div>
+      <div class="rows">
+        <div class="row"><span>角色交换（Pwr / Data）</span><b>0 次成功 · 0 次失败</b></div>
+        <div class="row"><span>保护事件</span><b>过流 0 · 短路 0 · 硬复位 0</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">反向供电检测</span>
+        <span class="card-sub">FedDetails · 3 路</span>
+      </div>
+      <div class="state-line normal-only">
+        <span class="state-dot ok"></span>
+        <span>未检测到反向供电</span>
+      </div>
+      <div class="state-desc normal-only">3 路端口均为 Sink 角色，Source 能力未启用</div>
+      <div class="state-line bad fault-only flex">
+        <span class="state-dot bad"></span>
+        <span>检测到反向供电风险</span>
+      </div>
+      <div class="state-desc fault-only block">USB-C @2 出现 Source 角色与外部输入组合</div>
+      <div class="rows">
+        <div class="row">
+          <span>端口电源角色</span>
+          <b class="normal-only">Sink / Sink / Sink</b>
+          <b class="bad fault-only inline">Sink / Source / Sink</b>
+        </div>
+        <div class="row"><span>Source 能力</span><b>未启用</b></div>
+        <div class="row"><span>FET 使能失败</span><b>0</b></div>
+        <div class="row"><span>高压恢复 / 硬复位</span><b>0 / 0</b></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- ===== 模板：接口检测 ===== -->
+<template id="tpl-ports">
+  <div class="pane" data-pane="ports">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">雷电 / USB4 接口</span>
+        <span class="card-sub">2 口 · 1 总线 · 无连接</span>
+      </div>
+      <div class="port-list">
+        <div class="port-row muted">
+          <span class="port-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></svg>
+          </span>
+          <div class="port-main">
+            <div class="port-title">雷电口 1 <span class="tag muted">空</span></div>
+            <div class="port-desc">40 Gb/s · Route 0 · 未连接设备</div>
+          </div>
+          <div class="port-power"><b>—</b><span>无链路</span></div>
+        </div>
+        <div class="port-row muted">
+          <span class="port-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></svg>
+          </span>
+          <div class="port-main">
+            <div class="port-title">雷电口 2 <span class="tag muted">空</span></div>
+            <div class="port-desc">40 Gb/s · Route 0 · 未连接设备</div>
+          </div>
+          <div class="port-power"><b>—</b><span>无链路</span></div>
+        </div>
+      </div>
+      <div class="card-note">当前的扩展坞走 USB 3.2 通道，不会出现在雷电总线上；无连接时可在右键菜单隐藏本卡。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">USB-C 端口</span>
+        <span class="card-sub">2 口已连接</span>
+      </div>
+      <div class="port-list">
+        <div class="port-row">
+          <span class="port-badge">1</span>
+          <div class="port-main">
+            <div class="port-title">USB-C @1 <span class="tag ok">已连接</span></div>
+            <div class="port-desc">CC / USB2 / DP · USB 2.1 Hub</div>
+          </div>
+          <div class="port-power"><b>0.11 W</b><span>端口输入</span></div>
+        </div>
+        <div class="port-row">
+          <span class="port-badge">2</span>
+          <div class="port-main">
+            <div class="port-title">USB-C @2 <span class="tag ok">扩展坞</span></div>
+            <div class="port-desc">CC / USB2 / USB3 / DP · 双 Hub</div>
+          </div>
+          <div class="port-power"><b>3.26 W</b><span>端口输入</span></div>
+        </div>
+      </div>
+      <div class="rows">
+        <div class="row"><span>@1 协商</span><b>PDP 15 W · USB 2.1 Hub</b></div>
+        <div class="row"><span>@2 协商</span><b>PDP 7.5 W · USB3.2 + USB2.1</b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">扩展坞供电预算</span>
+        <span class="card-sub">三项口径不合成</span>
+      </div>
+      <div class="hero">
+        <span class="hero-dot" style="background:var(--warm)"></span>
+        <span class="hero-num">3.26</span><span class="hero-unit">W</span>
+        <span class="hero-side">端口实测输入</span>
+      </div>
+      <div class="meter">
+        <i style="width:43.5%;background:linear-gradient(90deg,var(--warm),rgba(255,208,138,.72))"></i>
+      </div>
+      <div class="meter-note"><span>PD 协商上限 7.5 W</span><span>已用 43%</span></div>
+      <div class="rows">
+        <div class="row"><span>PD 协商上限</span><b>7.5 W · PDPowermW</b></div>
+        <div class="row"><span>端口实时输入</span><b>3.26 W · PowerOutDetails</b></div>
+        <div class="row"><span>下游声明合计</span><b>10.48 W · 5 V × 声明电流</b></div>
+      </div>
+      <div class="card-note">下游声明值高于端口实测：部分 Hub 自供电，或按最大电流申报；三项不能相加当作整机耗电。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">设备树与功耗</span>
+        <span class="card-sub">5 台外设 · 声明估算</span>
+      </div>
+      <div class="tree">
+        <div class="dev">
+          <div class="dev-main"><b>USB3.2 Hub</b><span>Genesys Logic · 10 Gb/s</span></div>
+          <div class="dev-right"><b>0.00 W</b><span>自供电</span></div>
+        </div>
+        <div class="dev ind1">
+          <div class="dev-main"><b>RTL9201 硬盘盒</b><span>Realtek · 5 Gb/s · 512 GB</span></div>
+          <div class="dev-right"><b>4.48 W</b><span>896 mA</span></div>
+        </div>
+        <div class="dev">
+          <div class="dev-main"><b>USB2.1 Hub</b><span>Genesys Logic · 480 Mb/s</span></div>
+          <div class="dev-right"><b>0.00 W</b><span>总线供电</span></div>
+        </div>
+        <div class="dev ind1">
+          <div class="dev-main"><b>USB2.0 HUB</b><span>0x214b:0x7260 · 480 Mb/s</span></div>
+          <div class="dev-right"><b>0.50 W</b><span>100 mA</span></div>
+        </div>
+        <div class="dev ind2">
+          <div class="dev-main"><b>Ultra-Link 8K 采集卡</b><span>0x362d:0xd028 · 480 Mb/s</span></div>
+          <div class="dev-right"><b>2.50 W</b><span>500 mA</span></div>
+        </div>
+        <div class="dev ind2">
+          <div class="dev-main"><b>Wireless mouse dongle</b><span>CX · 0x373b:0x1085 · 12 Mb/s</span></div>
+          <div class="dev-right"><b>0.50 W</b><span>100 mA</span></div>
+        </div>
+        <div class="dev ind2">
+          <div class="dev-main"><b>USB JTAG / serial</b><span>Espressif · 0x303a:0x1001 · 12 Mb/s</span></div>
+          <div class="dev-right"><b>2.50 W</b><span>500 mA</span></div>
+        </div>
+      </div>
+      <div class="card-note">功耗按 5 V × 设备声明的总线电流估算；自供电 Hub 的 0 W 不代表不耗电。</div>
+    </div>
+  </div>
+</template>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var themeBtn = document.getElementById('themeBtn');
+    var themeLabel = document.getElementById('themeLabel');
+    var faultBtn = document.getElementById('faultBtn');
+    var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'));
+
+    function setPanelPage(panel, target) {
+      panel.dataset.page = target;
+      Array.prototype.forEach.call(panel.querySelectorAll('.pane'), function (pane) {
+        pane.classList.toggle('on', pane.dataset.pane === target);
+      });
+      Array.prototype.forEach.call(panel.querySelectorAll('.row2 .tab'), function (tab) {
+        tab.classList.toggle('on', tab.dataset.goto === target);
+        tab.setAttribute('aria-selected', tab.dataset.goto === target ? 'true' : 'false');
+      });
+    }
+
+    panels.forEach(function (panel) {
+      var host = panel.querySelector('.pane-host');
+      host.innerHTML = '';
+      host.appendChild(document.getElementById('tpl-circuit').content.cloneNode(true));
+      host.appendChild(document.getElementById('tpl-ports').content.cloneNode(true));
+      setPanelPage(panel, panel.dataset.initial || 'circuit');
+    });
+
+    document.addEventListener('click', function (e) {
+      var tab = e.target.closest ? e.target.closest('.row2 .tab') : null;
+      if (!tab) return;
+      var panel = tab.closest('.panel');
+      if (!panel) return;
+      setPanelPage(panel, tab.dataset.goto);
+    });
+
+    themeBtn.addEventListener('click', function () {
+      var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      themeLabel.textContent = next === 'dark' ? '浅色预览' : '深色预览';
+    });
+
+    faultBtn.addEventListener('click', function () {
+      var on = document.body.classList.toggle('fault-on');
+      faultBtn.classList.toggle('on', on);
+      faultBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  })();
+</script>
+</body>
+</html>

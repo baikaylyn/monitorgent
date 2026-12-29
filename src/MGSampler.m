@@ -9,6 +9,7 @@
 #import "MGEnergy.h"
 #import "MGFreqProbe.h"
 #import "MGNetProbe.h"
+#import "MGPowerSource.h"
 
 #import <IOKit/IOKitLib.h>
 #import <IOKit/ps/IOPowerSources.h>
@@ -148,6 +149,11 @@ typedef struct {
     int _gpuCores;
     MGProcessInfo *_busiest;
     NSString *_serial;
+    MGPowerSourceInfo *_powerSource;
+    MGInterfaceInfo *_interfaceInfo;
+    dispatch_queue_t _portQueue;
+    dispatch_source_t _portTimer;
+    BOOL _portFetching;
     int _adapterWatts;
     int _adapterMaxWatts;
     NSString *_adapterDesc;
@@ -160,6 +166,7 @@ typedef struct {
         _interval = 1.0;
         _energyEnabled = YES;
         _queue = dispatch_queue_create("com.wilkins.monitorgent.sampler", DISPATCH_QUEUE_SERIAL);
+        _portQueue = dispatch_queue_create("com.wilkins.monitorgent.ports", DISPATCH_QUEUE_SERIAL);
         _chipName = [self readChipName];
         _smcAvailable = MGSMCOpen();
         if (_smcAvailable) [self loadTemperatureKeys];
@@ -274,6 +281,27 @@ typedef struct {
         });
     });
     dispatch_resume(_timer);
+
+    // 接口慢采样：system_profiler 约 130 ms，放到独立后台队列每 5 秒刷新一次；
+    // 首次如果缓存为空，在 buildSnapshot 里同步抓一次（只发生一次），之后一直走缓存。
+    if (!_portTimer) {
+        _portTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _portQueue);
+        uint64_t every = 5 * NSEC_PER_SEC;
+        dispatch_source_set_timer(_portTimer, dispatch_time(DISPATCH_TIME_NOW, every), every,
+                                  (uint64_t)(0.5 * NSEC_PER_SEC));
+        __weak typeof(self) weakPort = self;
+        dispatch_source_set_event_handler(_portTimer, ^{
+            __strong typeof(weakPort) self = weakPort;
+            if (!self || self->_portFetching) return;
+            self->_portFetching = YES;
+            MGInterfaceInfo *info = [MGPowerSource readInterfaceInfo];
+            self->_portFetching = NO;
+            if (info.available) {
+                @synchronized (self) { self->_interfaceInfo = info; }
+            }
+        });
+        dispatch_resume(_portTimer);
+    }
 }
 
 - (void)stop {
@@ -293,6 +321,7 @@ typedef struct {
         [self->_freq stop];
         [self->_energy stop];
     });
+    if (_portTimer) { dispatch_source_cancel(_portTimer); _portTimer = nil; }
 }
 
 - (MGSnapshot *)sampleOnceWithTimeout:(NSTimeInterval)timeout {
@@ -331,6 +360,16 @@ typedef struct {
 
     snap.temps = [self readTemperaturesInto:snap];
     snap.battery = [self readBattery];
+    snap.powerSource = _powerSource;
+    MGInterfaceInfo *iface = nil;
+    @synchronized (self) { iface = _interfaceInfo; }
+    if (!iface) {
+        iface = [MGPowerSource readInterfaceInfo];
+        if (iface.available) {
+            @synchronized (self) { _interfaceInfo = iface; }
+        }
+    }
+    snap.interfaces = iface;
     snap.hasBattery = snap.battery.percent >= 0;
     snap.fans = [self readFans];
     snap.batterySerial = _serial;
@@ -714,6 +753,7 @@ static double mg_system_battery_health(void) {
     }
     if (!isnan(_smcAdapterW)) b.inputW = _smcAdapterW;
 
+    _powerSource = [MGPowerSource parseSmartBatteryProperties:props];
     CFRelease(props);
     return b;
 }

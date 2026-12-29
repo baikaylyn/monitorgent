@@ -22,6 +22,7 @@ typedef NS_ENUM(NSInteger, MGAlertRule) {
     MGAlertRulePublicIP,
     MGAlertRulePacketLoss,
     MGAlertRuleRunaway,   // 后台异常程序（由 MGProcWatch 多信号打分后投递，不走 activeRule）
+    MGAlertRuleReversePower, // 反向供电（由主控制器检测到状态变化后立即投递）
     MGAlertRuleCount
 };
 

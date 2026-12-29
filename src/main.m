@@ -10,6 +10,7 @@
 #import "MGStatusIcon.h"
 #import "MGMenuPanel.h"
 #import "MGLowBatteryToast.h"
+#import "MGPowerAlertToast.h"
 #include <string.h>
 
 static MGAppDelegate *gDelegate = nil;
@@ -31,6 +32,19 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--history-dump") == 0) return MGMainHistoryDump();
             if (strcmp(argv[i], "--update-check") == 0) return MGUpdateCheckCLI();
             if (strcmp(argv[i], "--bt-probe") == 0) return MGBluetoothProbeCLI();
+            if (strcmp(argv[i], "--render-power-toast") == 0 && i + 1 < argc) {
+                BOOL dark = !(i + 2 < argc && strcmp(argv[i + 2], "light") == 0);
+                NSImage *img = [MGPowerAlertToast renderImageWithTitle:@"检测到反向供电"
+                                                                detail:@"USB-C @2 处于 Source 角色并检测到外部连接，请检查外接设备与线缆"
+                                                              recorded:YES
+                                                                  dark:dark];
+                NSData *tiff = [img TIFFRepresentation];
+                NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+                NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                BOOL ok = [png writeToFile:[NSString stringWithUTF8String:argv[i + 1]] atomically:YES];
+                printf("反向供电弹窗已渲染: %s (%s)\n", argv[i + 1], ok ? "ok" : "fail");
+                return ok ? 0 : 1;
+            }
             if (strcmp(argv[i], "--render-battery-toast") == 0 && i + 1 < argc) {
                 BOOL dark = !(i + 2 < argc && strcmp(argv[i + 2], "light") == 0);
                 NSImage *img = [MGLowBatteryToast renderImageWithDeviceName:@"QingLong 4.0 Ultra 8K"

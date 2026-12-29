@@ -18,6 +18,7 @@ NSString *MGAlertRuleTitle(MGAlertRule rule) {
         case MGAlertRulePublicIP:   return @"公网 IP 变更";
         case MGAlertRulePacketLoss: return @"网络丢包";
         case MGAlertRuleRunaway:    return @"后台异常耗电";
+        case MGAlertRuleReversePower: return @"反向供电";
         default: return @"告警";
     }
 }
@@ -39,6 +40,7 @@ static const MGRuleSpec kSpecs[MGAlertRuleCount] = {
     [MGAlertRulePublicIP]   = {0,   300,  0},
     [MGAlertRulePacketLoss] = {60,  900,  0.20},   // 丢包比例
     [MGAlertRuleRunaway]    = {0,   0,    0},      // 由 MGProcWatch 判定并去重
+    [MGAlertRuleReversePower] = {0, 0,    0},      // 由主控制器按状态变化去重后投递
 };
 
 @implementation MGAlertEvent

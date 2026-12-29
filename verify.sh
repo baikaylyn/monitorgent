@@ -114,8 +114,8 @@ if grep -qE "失败|错误|ERROR|Error" "$OUT/selftest.txt"; then
     FAIL=1
 fi
 
-echo "② 金标比对（六页 × 深浅，固定 fixture 渲染）"
-for page in 0 1 2 3 4 5; do
+echo "② 金标比对（全部页面 × 深浅，固定 fixture 渲染）"
+for page in 0 1 2 3 4 5 7 8; do
     if "$BIN" --render-fixture "$OUT/panel-$page-dark.png" "$page" >/dev/null 2>&1 &&
        "$BIN" --render-fixture-light "$OUT/panel-$page-light.png" "$page" >/dev/null 2>&1; then
         for mode in dark light; do

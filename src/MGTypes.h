@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import "MGBluetooth.h"
+#import "MGPowerSource.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -184,6 +185,9 @@ static inline BOOL MGHas(double v) { return !isnan(v); }
 @property (nonatomic) MGTemps temps;
 @property (nonatomic) MGMemory memory;
 @property (nonatomic) MGBattery battery;
+/// 电路 / 接口页数据：端口供电角色、PD 控制器、雷电与 USB 设备树（可为空）
+@property (nonatomic, strong, nullable) MGPowerSourceInfo *powerSource;
+@property (nonatomic, strong, nullable) MGInterfaceInfo *interfaces;
 @property (nonatomic) MGCPULoad cpu;
 @property (nonatomic) MGDiskIO disk;
 @property (nonatomic) MGNetIO net;

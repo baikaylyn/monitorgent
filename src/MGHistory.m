@@ -60,7 +60,7 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r) {
     }
 }
 
-static const NSInteger kMGHistorySchemaVersion = 1;
+static const NSInteger kMGHistorySchemaVersion = 2;
 
 @implementation MGHistory {
     sqlite3 *_db;
@@ -151,7 +151,14 @@ static const NSInteger kMGHistorySchemaVersion = 1;
         "  metric TEXT NOT NULL,"
         "  value REAL NOT NULL,"
         "  PRIMARY KEY(day, metric)"
-        ");";
+        ");"
+        "CREATE TABLE IF NOT EXISTS power_events("
+        "  ts INTEGER NOT NULL,"
+        "  kind TEXT NOT NULL,"
+        "  signature TEXT NOT NULL,"
+        "  detail TEXT NOT NULL"
+        ");"
+        "CREATE INDEX IF NOT EXISTS idx_power_events_ts ON power_events(ts);";
     char *err = NULL;
     if (sqlite3_exec(_db, schema, NULL, NULL, &err) != SQLITE_OK) {
         NSLog(@"[MG] 历史库建表失败：%s", err ? err : "?");
@@ -203,6 +210,7 @@ static const NSInteger kMGHistorySchemaVersion = 1;
     }
     const char *daily = "DELETE FROM daily WHERE day < date('now', '-365 day')";
     sqlite3_exec(_db, daily, NULL, NULL, NULL);
+    sqlite3_exec(_db, "DELETE FROM power_events WHERE ts < strftime('%s','now','-30 day');", NULL, NULL, NULL);
 }
 
 /// 长时间运行的进程也要裁剪：满 24 小时清一次 7 天前的样本
@@ -856,11 +864,46 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
             self.databasePath, (long)count, a, b, storage, summary, w];
 }
 
+- (BOOL)recordPowerEventKind:(NSString *)kind signature:(NSString *)signature detail:(NSString *)detail {
+    if (![self open]) return NO;
+    __block BOOL ok = NO;
+    time_t ts = time(NULL);
+    dispatch_sync(_queue, ^{
+        if (!self->_db) return;
+        sqlite3_stmt *st = NULL;
+        const char *sql = "INSERT INTO power_events(ts, kind, signature, detail) VALUES(?,?,?,?);";
+        if (sqlite3_prepare_v2(self->_db, sql, -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, (sqlite3_int64)ts);
+            sqlite3_bind_text(st, 2, kind.UTF8String ?: "", -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, signature.UTF8String ?: "", -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 4, detail.UTF8String ?: "", -1, SQLITE_TRANSIENT);
+            ok = (sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+        }
+    });
+    return ok;
+}
+
+- (NSInteger)powerEventCount {
+    if (![self open]) return -1;
+    __block NSInteger count = 0;
+    dispatch_sync(_queue, ^{
+        if (!self->_db) return;
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(self->_db, "SELECT COUNT(*) FROM power_events;", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW) count = (NSInteger)sqlite3_column_int64(st, 0);
+            sqlite3_finalize(st);
+        }
+    });
+    return count;
+}
+
 - (void)clearAll {
     if (![self open]) return;
     dispatch_sync(_queue, ^{
         sqlite3_exec(self->_db, "DELETE FROM samples;", NULL, NULL, NULL);
         sqlite3_exec(self->_db, "DELETE FROM daily;", NULL, NULL, NULL);
+        sqlite3_exec(self->_db, "DELETE FROM power_events;", NULL, NULL, NULL);
         sqlite3_exec(self->_db, "VACUUM;", NULL, NULL, NULL);
         self->_sampleCount = 0;
     });
@@ -955,6 +998,15 @@ static NSArray<NSString *> *MGLastDayStrings(NSInteger n) {
 
     printf("历史自检: %s  库=%s  样本=%ld\n", ok ? "✓ 通过" : "✗ 失败",
            tmp.lastPathComponent.UTF8String, (long)[h sampleCount]);
+    // 电源事件表（schema v2）：写入后应能立即读到
+    BOOL evOk = [h recordPowerEventKind:@"reverse_power" signature:@"2" detail:@"USB-C @2 Source+External"];
+    NSInteger evCount = [h powerEventCount];
+    if (!evOk || evCount != 1) {
+        printf("历史自检: ✗ 电源事件写入/计数错误（ok=%d count=%ld）\n", evOk, (long)evCount);
+        ok = NO;
+    } else {
+        printf("历史自检: ✓ 电源事件立即可读（power_events=1）\n");
+    }
     [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
     return ok;
 }

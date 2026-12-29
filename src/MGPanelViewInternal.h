@@ -71,6 +71,7 @@ NS_ASSUME_NONNULL_BEGIN
     BOOL _easeMoving;          // 本帧数值缓动尚未收敛：需要继续驱动重绘
     CGFloat _pillX, _pillV;    // 页签指示器弹簧
     BOOL _pillReady;
+    NSInteger _pillRow;        // 当前页签所在行（0 = 原有页，1 = 电路/接口）
     CGFloat _heroPrev, _heroCur, _heroT;   // 主数值上下滑动
     CGFloat _slideDir;                     // 切页方向：+1 向右、-1 向左
     NSPoint _mousePoint;                   // 鼠标位置（镜面高光跟随）
@@ -130,6 +131,10 @@ MGMetric MGHistorySlotMetric(int slot, int idx);
                          s:(MGSnapshot *)s draw:(BOOL)draw;
 - (CGFloat)layoutFanAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
                      s:(MGSnapshot *)s draw:(BOOL)draw;
+- (CGFloat)layoutCircuitAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
+                         s:(MGSnapshot *)s draw:(BOOL)draw;
+- (CGFloat)layoutPortsAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
+                      s:(MGSnapshot *)s draw:(BOOL)draw;
 
 @end
 

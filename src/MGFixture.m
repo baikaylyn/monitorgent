@@ -242,6 +242,39 @@ MGSnapshot *MGFixtureSnapshot(void) {
     s.adapterDesc = @"pd charger";
     s.lowPowerMode = NO;
 
+    // ---- 电路 / 接口页固定数据 ----
+    s.powerSource = [MGPowerSource fixtureNormal];
+    MGInterfaceInfo *iface = [[MGInterfaceInfo alloc] init];
+    iface.available = YES;
+    MGThunderboltPortInfo *tb1 = [[MGThunderboltPortInfo alloc] init];
+    tb1.name = @"雷电口 1"; tb1.receptacleID = @"1"; tb1.speed = @"Up to 40 Gb/s"; tb1.status = @"未连接设备"; tb1.connected = NO;
+    MGThunderboltPortInfo *tb2 = [[MGThunderboltPortInfo alloc] init];
+    tb2.name = @"雷电口 2"; tb2.receptacleID = @"2"; tb2.speed = @"Up to 40 Gb/s"; tb2.status = @"未连接设备"; tb2.connected = NO;
+    iface.thunderboltPorts = @[tb1, tb2];
+
+    NSArray<NSArray *> *rows = @[
+        @[@"USB3.2 Hub", @"GenesysLogic", @"0x05e3", @"0x0625", @"20 Gb/s", @(900), @(0), @(1), @YES],
+        @[@"RTL9201", @"Realtek", @"0x0bda", @"0x9201", @"5 Gb/s", @(900), @(896), @(2), @NO],
+        @[@"USB2.1 Hub", @"GenesysLogic", @"0x05e3", @"0x0610", @"480 Mb/s", @(500), @(0), @(1), @YES],
+        @[@"Ultra-Link 8K", @"", @"0x362d", @"0xd028", @"480 Mb/s", @(500), @(500), @(2), @NO],
+        @[@"Wireless mouse -1k dongle", @"CX", @"0x373b", @"0x1085", @"12 Mb/s", @(500), @(100), @(2), @NO],
+        @[@"USB JTAG / serial debug unit", @"Espressif", @"0x303a", @"0x1001", @"480 Mb/s", @(500), @(500), @(2), @NO],
+        @[@"iPhone", @"Apple Inc.", @"apple_vendor_id", @"0x12a8", @"480 Mb/s", @(500), @(500), @(1), @NO],
+    ];
+    NSMutableArray<MGUSBDeviceInfo *> *devs = [NSMutableArray array];
+    for (NSArray *r in rows) {
+        MGUSBDeviceInfo *d = [[MGUSBDeviceInfo alloc] init];
+        d.name = r[0]; d.manufacturer = r[1]; d.vendorID = r[2]; d.productID = r[3];
+        d.speedText = r[4]; d.busPowerMA = [r[5] integerValue]; d.busPowerUsedMA = [r[6] integerValue];
+        d.depth = [r[7] integerValue]; d.isHub = [r[8] boolValue];
+        [devs addObject:d];
+    }
+    iface.usbDevices = devs;
+    iface.usbHubCount = 2;
+    iface.docksSummary = @"USB3.2 Hub + USB2.1 Hub";
+    iface.updatedText = @"23:00:00";
+    s.interfaces = iface;
+
     return s;
 }
 

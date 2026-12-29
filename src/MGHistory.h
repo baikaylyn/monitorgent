@@ -54,6 +54,12 @@ NSString *MGHistoryRangeTitle(MGHistoryRange r);
 /// 立即把当前窗口写下去（退出前、自检用）
 - (void)flush;
 
+/// 反向供电等电源事件：立即同步写入 power_events 表（schema v2），返回是否成功。
+/// 写入在历史库私有队列上同步执行（单行 INSERT，耗时 <1 ms），保证「检测到就先落盘」。
+- (BOOL)recordPowerEventKind:(NSString *)kind signature:(NSString *)signature detail:(NSString *)detail;
+/// 库中电源事件总数（自检 / 排查用）
+- (NSInteger)powerEventCount;
+
 /// 该档曲线每个点对应的时间戳（unix 秒），点数与曲线一一对应；没预取过返回空数组。
 /// hover 读数靠它把点索引翻译成具体时刻。
 - (NSArray<NSNumber *> *)cachedTimestampsForRange:(MGHistoryRange)r;

@@ -1,10 +1,10 @@
 {
-  "version": "1.0.6",
-  "tag": "v1.0.6",
-  "build": 67,
-  "dmg": "MonitorGent-1.0.6.dmg",
-  "sha256": "9c884c8650ae814bf78f3a68a79c57dd77c1120210555d22c9a6ff19326b0aab",
-  "size": 1459860,
-  "published_at": "2026-12-27T09:46:39+0800",
-  "notes": "修复在线更新 tag 归一化导致的下载 404（安装失败）；旧版错误缓存自动修正；更新失败文案更准确。"
+  "version": "1.0.7",
+  "tag": "v1.0.7",
+  "build": 68,
+  "dmg": "MonitorGent-1.0.7.dmg",
+  "sha256": "2e0cd55307cab375883dc8e20453ef3ef0da18331bca23a70635996fc518d7c7",
+  "size": 1552584,
+  "published_at": "2026-12-29T11:17:00+0800",
+  "notes": "新增「电路」「接口」两页与反向供电即时记录/弹窗通知；历史库 schema 升 v2。"
 }

@@ -2,32 +2,13 @@
 //  MGPanelView+Circuit.m
 //  MonitorGent
 //
-//  「电路」页：供电输入 / 整机功耗 / 端口供电与保护 / 反向供电检测。
+//  「电路」页：供电输入 / 供电遥测 / 端口供电与保护 / 反向供电检测。
+//  适配器详情只在这里和概览摘要出现，电池页不再重复整张适配器卡。
 //  全部数据来自采样器的 AppleSmartBattery 解析（MGPowerSourceInfo），不额外起进程。
 //
 
 #import "MGPanelViewInternal.h"
 #include <math.h>
-
-static NSString *MGPSWattsString(double w) {
-    if (isnan(w)) return @"—";
-    if (fabs(w) >= 10.0) return [NSString stringWithFormat:@"%.1f", w];
-    return [NSString stringWithFormat:@"%.2f", w];
-}
-
-static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BOOL draw) {
-    if (!draw || !text.length) return;
-    CGFloat w = MGTextWidth(text, 8.5, NSFontWeightSemibold, NO) + 10;
-    NSRect r = NSMakeRect(x, y, w, 14);
-    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4];
-    [[tint colorWithAlphaComponent:0.14] setFill];
-    [bp fill];
-    [[tint colorWithAlphaComponent:0.28] setStroke];
-    bp.lineWidth = 1;
-    [bp stroke];
-    MGDrawText(text, NSMakeRect(x + 5, y + 1.5, w - 10, 11), 8.5, tint,
-               NSFontWeightSemibold, NSTextAlignmentCenter, NO);
-}
 
 @implementation MGPanelView (Circuit)
 
@@ -108,11 +89,11 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
         y = top + cardH + kMGGap;
     }
 
-    // ========== 2. 整机功耗 ==========
+    // ========== 2. 供电遥测（与概览的整机功耗口径不同，避免同名混淆） ==========
     {
         NSString *key = @"circuit.load";
         const CGFloat titleH = 18, heroH = 32, meterH = 6, noteH = 16, rowH = 18;
-        const int rowCount = 2;
+        const int rowCount = 1;
         CGFloat cardH = kMGCardPad + titleH + heroH + 4 + meterH + 4 + noteH + rowCount * rowH + kMGCardPad - 2;
         CGFloat top = y;
         if (draw) MGDrawCard(NSMakeRect(x0, top, cw, cardH));
@@ -126,7 +107,7 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
         int adapterW = has ? (int)ps.adapterWatts : s.adapterWatts;
 
         if (draw) {
-            MGDrawText(@"整机功耗", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
+            MGDrawText(@"供电遥测", NSMakeRect(x0 + kMGCardPad, cy, 120, 14), 10.5, secondary,
                        NSFontWeightMedium, NSTextAlignmentLeft, NO);
             MGDrawText(@"PowerTelemetryData", NSMakeRect(x0 + kMGCardPad + 100, cy, innerW - 100, 14),
                        9.5, tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
@@ -134,14 +115,14 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
         cy += titleH;
         if (draw) {
             MGDrawDot(NSMakePoint(x0 + kMGCardPad + 4, cy + 11), 3.2, MGAccentPower());
-            NSString *num = MGPSWattsString(sysW);
+            NSString *num = MGWatts(sysW);
             MGDrawText(num, NSMakeRect(x0 + kMGCardPad + 13, cy - 2, 140, 30), 24, primary,
                        NSFontWeightSemibold, NSTextAlignmentLeft, YES);
             CGFloat nw = MGTextWidth(num, 24, NSFontWeightSemibold, YES);
             MGDrawText(@"W", NSMakeRect(x0 + kMGCardPad + 13 + nw + 3, cy + 11, 20, 14), 11,
                        secondary, NSFontWeightMedium, NSTextAlignmentLeft, NO);
             NSString *bside = isnan(battW) ? @"电池 —"
-                : [NSString stringWithFormat:@"电池 %@ W", MGPSWattsString(battW)];
+                : [NSString stringWithFormat:@"电池 %@ W", MGWatts(battW)];
             MGDrawText(bside, NSMakeRect(x0 + cw - kMGCardPad - 120, cy + 10, 120, 14), 9.5,
                        secondary, NSFontWeightMedium, NSTextAlignmentRight, NO);
         }
@@ -149,17 +130,7 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
 
         if (draw) {
             double frac = (adapterW > 0 && !isnan(sysW)) ? MIN(1.0, MAX(0.0, sysW / (double)adapterW)) : 0;
-            NSRect track = NSMakeRect(x0 + kMGCardPad, cy, innerW, meterH);
-            NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track xRadius:3 yRadius:3];
-            [MGTrackFill() setFill];
-            [tp fill];
-            if (frac > 0.005) {
-                NSRect fillR = track;
-                fillR.size.width = MAX(3, innerW * frac);
-                NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:fillR xRadius:3 yRadius:3];
-                [MGAccentPower() setFill];
-                [fp fill];
-            }
+            MGDrawBar(NSMakeRect(x0 + kMGCardPad, cy, innerW, meterH), frac, MGAccentPower());
         }
         cy += meterH + 4;
         if (draw) {
@@ -179,7 +150,6 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
         NSString *battState = external ? (charging ? @"AC 供电 · 正在充电" : @"AC 直供 · 未充电") : @"电池供电";
         NSArray<NSArray *> *kvRows = @[
             @[@"电池状态", battState],
-            @[@"电池净功率", isnan(battW) ? @"—" : [NSString stringWithFormat:@"%@ W", MGPSWattsString(battW)]],
         ];
         for (NSArray *row in kvRows) {
             if (draw) {
@@ -243,7 +213,7 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
                 CGFloat tw = MGTextWidth(title, 10, NSFontWeightSemibold, NO);
                 NSColor *roleTint = p.reversePower ? MGAccentDanger()
                                   : (p.role == MGPowerRoleSource ? MGAccentWarm() : MGAccentPower());
-                MGPSDrawPill(p.roleText, tx + tw + 5, cy + 5, roleTint, draw);
+                MGDrawPill(p.roleText, tx + tw + 5, cy + 5, roleTint);
 
                 NSString *desc;
                 if (!isnan(p.watts)) {
@@ -261,7 +231,7 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
                     : [NSString stringWithFormat:@"%.2f W", p.watts];
                 NSString *small = isnan(p.watts)
                     ? (p.maxPowerW > 0 ? @"PD 上限" : @"—")
-                    : [NSString stringWithFormat:@"过流 / 短路 %ld", (long)(p.shortDetectCount)];
+                    : @"端口输出";
                 MGDrawText(big, NSMakeRect(x0 + cw - kMGCardPad - 86, cy + 6, 86, 15), 10.5,
                            p.reversePower ? MGAccentDanger() : primary, NSFontWeightSemibold,
                            NSTextAlignmentRight, YES);
@@ -327,7 +297,7 @@ static void MGPSDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
             MGDrawText(state, NSMakeRect(x0 + kMGCardPad + 14, cy + 1, innerW - 14, 15), 11,
                        fault ? MGAccentDanger() : primary, NSFontWeightSemibold,
                        NSTextAlignmentLeft, NO);
-            if (fault) MGPSDrawPill(@"已记录", x0 + cw - kMGCardPad - 42, cy + 2, MGAccentDanger(), draw);
+            if (fault) MGDrawPill(@"已记录", x0 + cw - kMGCardPad - 42, cy + 2, MGAccentDanger());
         }
         cy += stateH;
 

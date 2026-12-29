@@ -184,7 +184,7 @@
     // ---------- 系统信息 ----------
     {
         const CGFloat titleH = 18, rowH = 30;
-        const int rows = 4;
+        const int rows = 3;   // 芯片 / 内存已在页头与内存页展示，这里不再重复
         CGFloat cardH = kMGCardPad + titleH + rowH * rows + kMGCardPad;
 
         CGFloat cardTop = y;
@@ -199,13 +199,10 @@
 
         NSArray *pairs = @[
             @[@"macOS",     s.osVersion.length ? s.osVersion : @"—"],
-            @[@"芯片",       s.chipName.length ? s.chipName : @"—"],
             @[@"运行时长",   MGUptime(s.uptimeSeconds)],
             @[@"负载均值",   isnan(s.load1) ? @"—"
                 : [NSString stringWithFormat:@"%.2f / %.2f / %.2f", s.load1, s.load5, s.load15]],
             @[@"进程数",     [NSString stringWithFormat:@"%d", s.processCount]],
-            @[@"内存",       s.memory.total ? [NSString stringWithFormat:@"%.0f GB",
-                                              s.memory.total / 1073741824.0] : @"—"],
             @[@"内核",       s.kernelVersion.length ? s.kernelVersion : @"—"],
             @[@"机型标识",   s.modelIdentifier.length ? s.modelIdentifier : @"—"],
         ];

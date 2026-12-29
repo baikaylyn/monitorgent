@@ -9,9 +9,7 @@
 #import "MGProcWatch.h"
 #import "MGUpdate.h"
 #import "MGFanControl.h"
-#import "MGAnomalyToast.h"
-#import "MGLowBatteryToast.h"
-#import "MGPowerAlertToast.h"
+#import "MGToast.h"
 #import <UserNotifications/UserNotifications.h>
 #import "MGMenuPanel.h"
 #import <ServiceManagement/ServiceManagement.h>
@@ -207,9 +205,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 
     // 后台异常程序检测
     MGProcWatch *_procWatch;
-    MGAnomalyToast *_anomalyToast;
-    MGLowBatteryToast *_battToast;
-    MGPowerAlertToast *_powerToast;
+    MGToast *_toast;
     NSString *_prevReverseSignature;
     BOOL _hasReverseState;
     NSMutableArray<NSArray<NSNumber *> *> *_tempTrail;   // (t, °C) 近 5 分钟，算整机升温
@@ -330,9 +326,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     __weak typeof(self) weakSelfInit = self;
     _alerts = [[MGAlerts alloc] init];
     _procWatch = [[MGProcWatch alloc] init];
-    _anomalyToast = [[MGAnomalyToast alloc] init];
-    _battToast = [[MGLowBatteryToast alloc] init];
-    _powerToast = [[MGPowerAlertToast alloc] init];
+    _toast = [[MGToast alloc] init];
     if (getenv("MG_LOW_BATTERY_DEMO")) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
@@ -352,9 +346,9 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
                                    @"ratio": @6.8, @"mins": @4.0, @"watts": @3.4, @"bg": @YES,
                                    @"reason": @"不在前台、无可见窗口 · 已持续 4 分钟 · 同期整机升温 +9.2°C"};
             __weak typeof(self) weakSelf = self;
-            [self->_anomalyToast showWithSummary:demo
-                                      anchorView:self->_statusItem.button
-                                          onOpen:^{ [weakSelf openHistoryPage:nil]; }];
+            [self showAnomalyToastWithSummary:demo
+                                   anchorView:self->_statusItem.button
+                                       onOpen:^{ [weakSelf openHistoryPage:nil]; }];
         });
     }
     _tempTrail = [NSMutableArray array];
@@ -707,7 +701,7 @@ static const CGFloat kMGStatusIconSize = 16;
 }
 
 - (void)togglePopover {
-    [_anomalyToast dismiss];
+    [_toast dismiss];
     if (_popover.isShown) {
         [_popover performClose:nil];
         return;
@@ -887,9 +881,9 @@ static const CGFloat kMGStatusIconSize = 16;
                                        a.name, a.reason]];
             if (!_popover.isShown) {
                 __weak typeof(self) weakSelf = self;
-                [_anomalyToast showWithSummary:_procWatch.summary
-                                    anchorView:_statusItem.button
-                                        onOpen:^{
+                [self showAnomalyToastWithSummary:_procWatch.summary
+                                       anchorView:_statusItem.button
+                                           onOpen:^{
                     [weakSelf openHistoryPage:nil];
                 }];
             }
@@ -2557,32 +2551,28 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 /// 蓝牙设备电量低：菜单栏下方弹卡片 +（允许通知时）系统通知中心提醒充电
 - (void)handleLowBatteryAlert:(MGBluetoothDevice *)device detail:(NSString *)detail pct:(int)pct {
     NSString *name = device.name.length ? device.name : @"蓝牙设备";
-    __weak typeof(self) weakSelf = self;
-    [_battToast showWithDeviceName:name detail:detail pct:pct
-                        anchorView:_statusItem.button
-                            onOpen:^{ [weakSelf openIOPage:nil]; }];
-
     NSString *bid = [NSBundle mainBundle].bundleIdentifier;
     NSString *exe = [[NSBundle mainBundle] executablePath] ?: @"";
-    if (!bid.length || ![exe containsString:@".app/"]) return;
-
-    UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-    content.title = [NSString stringWithFormat:@"%@ 电量低", name];
-    content.body = detail;
-    content.sound = [UNNotificationSound defaultSound];
-    NSString *ident = [NSString stringWithFormat:@"mg-battery-%@-%.0f",
-                       device.address.length ? device.address : name,
-                       [NSDate timeIntervalSinceReferenceDate]];
-    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident
-                                                                     content:content trigger:nil];
-    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
-                          completionHandler:^(BOOL granted, NSError *error) {
-        if (!granted) return;
-        [center addNotificationRequest:req withCompletionHandler:^(NSError *err) {
-            if (err) NSLog(@"[MG] 低电量通知投递失败：%@", err.localizedDescription);
-        }];
-    }];
+    __weak typeof(self) weakSelf = self;
+    if (bid.length && [exe containsString:@".app/"]) {
+        NSString *ident = [NSString stringWithFormat:@"mg-battery-%@-%.0f",
+                           device.address.length ? device.address : name,
+                           [NSDate timeIntervalSinceReferenceDate]];
+        [self postSystemNotificationWithTitle:[NSString stringWithFormat:@"%@ 电量低", name]
+                                         body:detail
+                                   identifier:ident];
+    }
+    [_toast showWithTitle:@"蓝牙设备电量低"
+                    badge:nil
+                rightText:[NSString stringWithFormat:@"%d%%", pct]
+                 headline:name
+                   detail:detail
+                 footnote:nil
+                     hint:@"点一下打开 I/O 页 · 10 秒后自动收起"
+                    width:300 height:92 duration:10
+                     tone:(pct <= 10 ? MGToastToneDanger : MGToastToneWarning)
+               anchorView:_statusItem.button
+                   onOpen:^{ [weakSelf openIOPage:nil]; }];
 }
 
 /// 反向供电：状态从「无」变为「有」时立即做三件事——写历史事件表、落一条告警、弹非激活通知卡。
@@ -2615,34 +2605,75 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     [_alerts emitExternalRule:MGAlertRuleReversePower detail:detail];
     // 3) 非激活弹窗：不管面板是否打开都弹，点击打开电路页
     __weak typeof(self) weakSelf = self;
-    [_powerToast showWithTitle:@"检测到反向供电" detail:detail recorded:YES
-                    anchorView:_statusItem.button
-                        onOpen:^{ [weakSelf openCircuitPage:nil]; }];
-    [self postReversePowerSystemNotification:detail];
+    [_toast showWithTitle:@"检测到反向供电"
+                    badge:@"已记录"
+                rightText:@"查看电路 ›"
+                 headline:nil
+                   detail:detail
+                 footnote:@"已立即写入历史库 · 告警记录 · 菜单栏亮红点"
+                     hint:@"点一下打开电路页 · 12 秒后自动收起"
+                    width:316 height:116 duration:12
+                     tone:MGToastToneDanger
+               anchorView:_statusItem.button
+                   onOpen:^{ [weakSelf openCircuitPage:nil]; }];
+    [self postSystemNotificationWithTitle:@"检测到反向供电"
+                                     body:detail ?: @"端口出现反向供电，已记录"
+                               identifier:[NSString stringWithFormat:@"mg-reverse-power-%.0f",
+                                           [NSDate timeIntervalSinceReferenceDate]]];
     NSLog(@"[MG] 反向供电：%@", detail);
 }
 
-- (void)postReversePowerSystemNotification:(NSString *)detail {
+/// 统一系统通知入口：低电量与反向供电共用，自动跳过非 .app 环境（避免 CLI 自检弹通知）
+- (void)postSystemNotificationWithTitle:(NSString *)title
+                                   body:(NSString *)body
+                             identifier:(NSString *)identifier {
     NSString *bid = [NSBundle mainBundle].bundleIdentifier;
     NSString *exe = [[NSBundle mainBundle] executablePath] ?: @"";
     if (!bid.length || ![exe containsString:@".app/"]) return;
 
     UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-    content.title = @"检测到反向供电";
-    content.body = detail ?: @"端口出现反向供电，已记录";
+    content.title = title ?: @"MonitorGent";
+    content.body = body ?: @"";
     content.sound = [UNNotificationSound defaultSound];
-    NSString *ident = [NSString stringWithFormat:@"mg-reverse-power-%.0f",
-                       [NSDate timeIntervalSinceReferenceDate]];
-    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident
+    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:identifier
                                                                      content:content trigger:nil];
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
     [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
                           completionHandler:^(BOOL granted, NSError *error) {
         if (!granted) return;
         [center addNotificationRequest:req withCompletionHandler:^(NSError *err) {
-            if (err) NSLog(@"[MG] 反向供电系统通知投递失败：%@", err.localizedDescription);
+            if (err) NSLog(@"[MG] 系统通知投递失败：%@", err.localizedDescription);
         }];
     }];
+}
+
+/// 后台异常耗电弹窗：把打分摘要整理成统一弹窗参数
+- (void)showAnomalyToastWithSummary:(NSDictionary *)summary
+                          anchorView:(NSView *)anchor
+                              onOpen:(void (^)(void))onOpen {
+    NSString *name = summary[@"name"] ?: @"未知进程";
+    double score = [summary[@"score"] doubleValue];
+    double ratio = [summary[@"ratio"] doubleValue];
+    NSString *headline = ratio > 0
+        ? [NSString stringWithFormat:@"%@ · 能耗 %.1f× 自身基线", name, ratio]
+        : name;
+    NSString *reason = summary[@"reason"] ?: @"";
+    // 旧摘要把能耗倍数也拼在 reason 开头；弹窗第二行已经单独展示，去掉这段避免重复
+    NSRange sep = [reason rangeOfString:@" · "];
+    if (ratio > 0 && [reason hasPrefix:@"能耗"] && sep.location != NSNotFound) {
+        reason = [reason substringFromIndex:sep.location + 3];
+    }
+    [_toast showWithTitle:@"后台异常耗电"
+                    badge:nil
+                rightText:[NSString stringWithFormat:@"异常分 %.0f", score]
+                 headline:headline
+                   detail:reason
+                 footnote:nil
+                     hint:@"点一下看详情 · 10 秒后自动收起"
+                    width:300 height:92 duration:10
+                     tone:(score >= 85 ? MGToastToneDanger : MGToastToneWarning)
+               anchorView:anchor
+                   onOpen:onOpen];
 }
 
 - (void)openCircuitPage:(id)sender {

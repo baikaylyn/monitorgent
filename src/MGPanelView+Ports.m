@@ -9,20 +9,6 @@
 #import "MGPanelViewInternal.h"
 #include <math.h>
 
-static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BOOL draw) {
-    if (!draw || !text.length) return;
-    CGFloat w = MGTextWidth(text, 8.5, NSFontWeightSemibold, NO) + 10;
-    NSRect r = NSMakeRect(x, y, w, 14);
-    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4];
-    [[tint colorWithAlphaComponent:0.13] setFill];
-    [bp fill];
-    [[tint colorWithAlphaComponent:0.28] setStroke];
-    bp.lineWidth = 1;
-    [bp stroke];
-    MGDrawText(text, NSMakeRect(x + 5, y + 1.5, w - 10, 11), 8.5, tint,
-               NSFontWeightSemibold, NSTextAlignmentCenter, NO);
-}
-
 @implementation MGPanelView (Ports)
 
 - (CGFloat)layoutPortsAt:(CGFloat)y x0:(CGFloat)x0 cw:(CGFloat)cw innerW:(CGFloat)innerW
@@ -88,8 +74,8 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
                            p.connected ? primary : secondary, NSFontWeightSemibold,
                            NSTextAlignmentLeft, NO);
                 CGFloat tw = MGTextWidth(p.name, 10, NSFontWeightSemibold, NO);
-                MGPTDrawPill(p.connected ? @"已连接" : @"空", tx + tw + 5, cy + 5,
-                             p.connected ? MGAccentBatt() : tertiary, draw);
+                MGDrawPill(p.connected ? @"已连接" : @"空", tx + tw + 5, cy + 5,
+                             p.connected ? MGAccentBatt() : tertiary);
                 NSString *desc = [NSString stringWithFormat:@"%@%@ · %@",
                                   p.speed.length ? p.speed : @"速率 —",
                                   p.receptacleID.length ? [NSString stringWithFormat:@" · 口 %@", p.receptacleID] : @"",
@@ -105,7 +91,7 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
             cy += rowH;
         }
         if (note > 0 && draw) {
-            MGDrawText(@"扩展坞走 USB 通道时不出现在雷电总线；可在右键菜单隐藏本卡。",
+            MGDrawText(@"扩展坞走 USB 通道时不会出现在雷电总线上。",
                        NSMakeRect(x0 + kMGCardPad, cy + 2, innerW, 14), 8.8, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
         }
@@ -115,10 +101,9 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
     // ========== 2. USB-C 端口 ==========
     {
         NSString *key = @"ports.usbc";
-        const CGFloat titleH = 18, rowH = 42, lineH = 18;
+        const CGFloat titleH = 18, rowH = 42;
         NSInteger n = MAX((NSInteger)usbc.count, 1);
-        const int extraRows = 2;
-        CGFloat cardH = kMGCardPad + titleH + n * rowH + extraRows * lineH + kMGCardPad - 2;
+        CGFloat cardH = kMGCardPad + titleH + n * rowH + kMGCardPad - 2;
         CGFloat top = y;
         if (draw) MGDrawCard(NSMakeRect(x0, top, cw, cardH));
         [self registerCard:key rect:NSMakeRect(x0, top, cw, cardH) tint:MGAccentPower()];
@@ -162,44 +147,25 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
                 BOOL on = (!isnan(p.watts) && p.watts > 0.05) || p.externalConnected;
                 NSColor *tagTint = p.reversePower ? MGAccentDanger() : (on ? MGAccentBatt() : tertiary);
                 NSString *tag = p.reversePower ? @"反向供电" : (on ? @"已连接" : @"空");
-                MGPTDrawPill(tag, tx + tw + 5, cy + 5, tagTint, draw);
+                MGDrawPill(tag, tx + tw + 5, cy + 5, tagTint);
 
-                NSString *desc;
-                if (!isnan(p.pdPowerW) && p.pdPowerW > 0) {
-                    desc = [NSString stringWithFormat:@"PDP %.1f W · %.1f V × %.2f A · FET 0x%lx",
-                            p.pdPowerW, p.configuredVoltageV, p.configuredCurrentA,
-                            (unsigned long)p.fetStatus];
-                } else {
-                    desc = [NSString stringWithFormat:@"Attach %ld / Detach %ld · 角色 %@",
-                            (long)p.attachCount, (long)p.detachCount, p.roleText];
-                }
-                MGDrawText(desc, NSMakeRect(tx, cy + 22, innerW - 36 - 62, 13), 8.8, tertiary,
+                BOOL negotiated = (!isnan(p.pdPowerW) && p.pdPowerW > 0);
+                NSString *desc = negotiated
+                    ? [NSString stringWithFormat:@"配置 %.1f V × %.2f A", p.configuredVoltageV, p.configuredCurrentA]
+                    : [NSString stringWithFormat:@"Attach %ld / Detach %ld · 角色 %@",
+                       (long)p.attachCount, (long)p.detachCount, p.roleText];
+                MGDrawText(desc, NSMakeRect(tx, cy + 22, innerW - 36 - 78, 13), 8.8, tertiary,
                            NSFontWeightRegular, NSTextAlignmentLeft, NO);
 
-                NSString *big = isnan(p.watts) ? @"—" : [NSString stringWithFormat:@"%.2f W", p.watts];
+                NSString *big = negotiated ? [NSString stringWithFormat:@"%.1f W", p.pdPowerW] : @"—";
                 MGDrawText(big, NSMakeRect(x0 + cw - kMGCardPad - 78, cy + 6, 78, 15), 10.5,
                            p.reversePower ? MGAccentDanger() : primary, NSFontWeightSemibold,
                            NSTextAlignmentRight, YES);
-                MGDrawText(@"端口功率", NSMakeRect(x0 + cw - kMGCardPad - 78, cy + 23, 78, 12), 8.5,
+                MGDrawText(negotiated ? @"PD 协商上限" : @"未协商",
+                           NSMakeRect(x0 + cw - kMGCardPad - 86, cy + 23, 86, 12), 8.5,
                            tertiary, NSFontWeightRegular, NSTextAlignmentRight, NO);
             }
             cy += rowH;
-        }
-
-        for (int i = 0; i < 2; i++) {
-            NSString *line = @"—";
-            if (i < (int)usbc.count) {
-                MGPowerPortInfo *p = usbc[i];
-                line = [NSString stringWithFormat:@"@%ld 协商 PDP %.1f W · 配置 %.0f V / %.2f A",
-                        (long)p.portIndex, p.pdPowerW, p.configuredVoltageV, p.configuredCurrentA];
-            } else if (i == 0) {
-                line = @"等待端口协商信息";
-            }
-            if (draw) {
-                MGDrawText(line, NSMakeRect(x0 + kMGCardPad, cy + 2, innerW, 13), 9.2, tertiary,
-                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
-            }
-            cy += lineH;
         }
         y = top + cardH + kMGGap;
     }
@@ -208,7 +174,7 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
     {
         NSString *key = @"ports.budget";
         const CGFloat titleH = 18, heroH = 32, meterH = 6, noteH = 16, rowH = 18;
-        const int rowCount = 3;
+        const int rowCount = 1;
         CGFloat cardH = kMGCardPad + titleH + heroH + 4 + meterH + 4 + noteH + rowCount * rowH + kMGCardPad - 2;
         CGFloat top = y;
         if (draw) MGDrawCard(NSMakeRect(x0, top, cw, cardH));
@@ -248,29 +214,23 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
         cy += heroH + 4;
         if (draw) {
             double frac = sumPDP > 0 ? MIN(1.0, MAX(0.0, sumW / sumPDP)) : 0;
-            NSRect track = NSMakeRect(x0 + kMGCardPad, cy, innerW, meterH);
-            NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:track xRadius:3 yRadius:3];
-            [MGTrackFill() setFill];
-            [tp fill];
-            if (frac > 0.005) {
-                NSRect fr = track;
-                fr.size.width = MAX(3, innerW * frac);
-                NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect:fr xRadius:3 yRadius:3];
-                [MGAccentWarm() setFill];
-                [fp fill];
-            }
+            MGDrawBar(NSMakeRect(x0 + kMGCardPad, cy, innerW, meterH), frac, MGAccentWarm());
         }
         cy += meterH + 4;
         if (draw) {
             MGDrawText(sumPDP > 0 ? [NSString stringWithFormat:@"PD 协商上限合计 %.1f W", sumPDP] : @"PD 协商上限未知",
-                       NSMakeRect(x0 + kMGCardPad, cy, innerW, 12), 9, tertiary,
+                       NSMakeRect(x0 + kMGCardPad, cy, innerW / 2, 12), 9, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
+            if (sumPDP > 0) {
+                MGDrawText([NSString stringWithFormat:@"已用 %.0f%%", MIN(100.0, sumW / sumPDP * 100.0)],
+                           NSMakeRect(x0 + kMGCardPad + innerW / 2, cy, innerW / 2, 12), 9, tertiary,
+                           NSFontWeightRegular, NSTextAlignmentRight, NO);
+            }
         }
         cy += noteH;
 
+        // 前两项已在 hero / 进度条说明里展示，这里只补第三种口径，避免同一数字写两遍
         NSArray<NSArray *> *kvRows = @[
-            @[@"端口实测合计", anyW ? [NSString stringWithFormat:@"%.2f W", sumW] : @"—"],
-            @[@"PD 协商上限合计", sumPDP > 0 ? [NSString stringWithFormat:@"%.1f W", sumPDP] : @"—"],
             @[@"下游声明电流合计", declaredMA > 0
                 ? [NSString stringWithFormat:@"%.0f mA ≈ %.2f W", declaredMA, declaredW] : @"—"],
         ];
@@ -290,7 +250,7 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
     {
         NSString *key = @"ports.tree";
         NSArray<MGUSBDeviceInfo *> *devs = iface.usbDevices ?: @[];
-        const CGFloat titleH = 18, rowH = 36, noteH = 26;
+        const CGFloat titleH = 18, rowH = 36, noteH = 18;
         const NSUInteger maxRows = 10;
         NSUInteger shown = MIN(devs.count, maxRows);
         NSInteger n = MAX((NSInteger)shown, 1);
@@ -365,14 +325,9 @@ static void MGPTDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint, BO
             cy += 14;
         }
         if (draw) {
-            NSString *line1 = @"功耗按 5 V × 设备声明的总线电流估算；自供电 Hub 的 0 W 不代表不耗电。";
-            MGDrawText(line1, NSMakeRect(x0 + kMGCardPad, cy + 2, innerW, 12), 8.5, tertiary,
+            MGDrawText(@"功耗按 5 V × 声明电流估算；自供电 Hub 的 0 W 不代表不耗电。",
+                       NSMakeRect(x0 + kMGCardPad, cy + 2, innerW, 12), 8.5, tertiary,
                        NSFontWeightRegular, NSTextAlignmentLeft, NO);
-            if (iface.docksSummary.length) {
-                MGDrawText([NSString stringWithFormat:@"hub：%@", iface.docksSummary],
-                           NSMakeRect(x0 + kMGCardPad, cy + 14, innerW, 12), 8.5, tertiary,
-                           NSFontWeightRegular, NSTextAlignmentLeft, NO);
-            }
         }
         y = top + cardH + kMGGap;
     }

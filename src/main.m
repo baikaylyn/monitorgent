@@ -9,8 +9,7 @@
 #import "MGSelfTest.h"
 #import "MGStatusIcon.h"
 #import "MGMenuPanel.h"
-#import "MGLowBatteryToast.h"
-#import "MGPowerAlertToast.h"
+#import "MGToast.h"
 #include <string.h>
 
 static MGAppDelegate *gDelegate = nil;
@@ -34,10 +33,12 @@ int main(int argc, const char *argv[]) {
             if (strcmp(argv[i], "--bt-probe") == 0) return MGBluetoothProbeCLI();
             if (strcmp(argv[i], "--render-power-toast") == 0 && i + 1 < argc) {
                 BOOL dark = !(i + 2 < argc && strcmp(argv[i + 2], "light") == 0);
-                NSImage *img = [MGPowerAlertToast renderImageWithTitle:@"检测到反向供电"
-                                                                detail:@"USB-C @2 处于 Source 角色并检测到外部连接，请检查外接设备与线缆"
-                                                              recorded:YES
-                                                                  dark:dark];
+                NSImage *img = [MGToast renderWithTitle:@"检测到反向供电" badge:@"已记录"
+                                               rightText:@"查看电路 ›" headline:nil
+                                                  detail:@"USB-C @2 处于 Source 角色并检测到外部连接，请检查外设与线缆"
+                                                footnote:@"已立即写入历史库 · 告警记录 · 菜单栏亮红点"
+                                                    hint:@"点一下打开电路页 · 12 秒后自动收起"
+                                                   width:324 height:116 tone:MGToastToneDanger dark:dark];
                 NSData *tiff = [img TIFFRepresentation];
                 NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
                 NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
@@ -47,10 +48,11 @@ int main(int argc, const char *argv[]) {
             }
             if (strcmp(argv[i], "--render-battery-toast") == 0 && i + 1 < argc) {
                 BOOL dark = !(i + 2 < argc && strcmp(argv[i + 2], "light") == 0);
-                NSImage *img = [MGLowBatteryToast renderImageWithDeviceName:@"QingLong 4.0 Ultra 8K"
-                                                                     detail:@"电量仅剩 15%，请及时充电"
-                                                                        pct:15
-                                                                       dark:dark];
+                NSImage *img = [MGToast renderWithTitle:@"蓝牙设备电量低" badge:nil
+                                               rightText:@"15%" headline:@"QingLong 4.0 Ultra 8K"
+                                                  detail:@"电量仅剩 15%，请及时充电"
+                                                footnote:nil hint:@"点一下打开 I/O 页 · 10 秒后自动收起"
+                                                   width:300 height:92 tone:MGToastToneWarning dark:dark];
                 NSData *tiff = [img TIFFRepresentation];
                 NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
                 NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];

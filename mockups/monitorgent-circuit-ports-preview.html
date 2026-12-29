@@ -832,7 +832,7 @@
       <h2>沿用现有交互，不另起一套视觉</h2>
       <ul>
         <li><b>页签：</b>第一排保持原 7 页不动，第二排仅放「电路」「接口」；沿用同一 26 px 胶囊轨、选中态与滑动指示器，避免 9 个页签挤在一行。</li>
-        <li><b>自定义显示：</b>沿用右键菜单「面板显示」，新增两个页面开关与卡片子项；雷电台在无连接时默认隐藏，不在面板里新增浮层。</li>
+        <li><b>自定义显示：</b>沿用右键菜单「面板显示」，新增「电路」「接口」两个页面开关；不增加卡片子项与浮层，减少设置层级。</li>
         <li><b>反向供电即时响应：</b>一旦检测到反向供电：① 立即写入历史库独立事件表并落一条告警；② 菜单栏图标下方弹出非激活通知卡（不改焦点、自动收起，点击跳到电路页）；③ 菜单栏亮红点、面板顶部出现告警条。状态持续期间不重复刷屏，恢复后再次出现会再次提醒。</li>
         <li><b>状态与告警：</b>正常时不显示常驻横幅；只有反向供电或端口保护计数异常时，才出现顶部告警条并可直接跳到电路页。</li>
         <li><b>布局语言：</b>大数字 + 语义色圆点、6 px 进度条、虚线分隔键值行、28 px 圆形端口行；与现有电池页、I/O 蓝牙卡保持同一套节奏。</li>
@@ -847,17 +847,7 @@
       <div class="menu-row"><span>电路</span><span class="check">✓</span></div>
       <div class="menu-row"><span>接口</span><span class="check">✓</span></div>
       <div class="menu-sep"></div>
-      <div class="menu-section">电路页卡片</div>
-      <div class="menu-row"><span>供电输入</span><span class="check">✓</span></div>
-      <div class="menu-row"><span>整机功耗</span><span class="check">✓</span></div>
-      <div class="menu-row"><span>端口供电与保护</span><span class="check">✓</span></div>
-      <div class="menu-row"><span>反向供电检测</span><span class="check">✓</span></div>
-      <div class="menu-sep"></div>
-      <div class="menu-section">接口页卡片</div>
-      <div class="menu-row"><span>雷电 / USB4</span><span class="check dim">无连接时隐藏</span></div>
-      <div class="menu-row"><span>USB-C 端口</span><span class="check">✓</span></div>
-      <div class="menu-row"><span>扩展坞供电预算</span><span class="check">✓</span></div>
-      <div class="menu-row"><span>设备树与功耗</span><span class="check">✓</span></div>
+      <div class="menu-row dim"><span>其余页面保持原有开关</span><span class="check dim">—</span></div>
     </div>
   </section>
 
@@ -866,9 +856,9 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></svg>
   </span>
   <div class="pt-main">
-    <div class="pt-top"><span class="pt-title">检测到反向供电</span><span class="pt-tag">已立即记录</span></div>
-    <div class="pt-body">USB-C @2 处于 Source 角色并检测到外部连接，请检查外接设备与线缆。</div>
-    <div class="pt-foot">已写入历史库 · 告警记录 · 刚刚</div>
+    <div class="pt-top"><span class="pt-title">检测到反向供电</span><span class="pt-tag">已记录</span></div>
+    <div class="pt-body">USB-C @2 处于 Source 角色并检测到外部连接，请检查外设与线缆。</div>
+    <div class="pt-foot">已立即写入历史库 · 告警记录 · 菜单栏亮红点</div>
   </div>
   <span class="pt-link">查看电路 ›</span>
 </div>
@@ -903,7 +893,7 @@
 
     <div class="card">
       <div class="card-head">
-        <span class="card-title">整机功耗</span>
+        <span class="card-title">供电遥测</span>
         <span class="card-sub">PowerTelemetryData</span>
       </div>
       <div class="hero">
@@ -917,7 +907,6 @@
       <div class="meter-note"><span>占适配器 70 W</span><span>余量 57.3 W</span></div>
       <div class="rows">
         <div class="row"><span>电池状态</span><b class="ok">AC 直供 · 未充电</b></div>
-        <div class="row"><span>电池净功率</span><b>0.00 W</b></div>
       </div>
     </div>
 
@@ -933,7 +922,7 @@
             <div class="port-title">USB-C @1 <span class="tag info">Sink</span></div>
             <div class="port-desc">PDP 15 W · Vconn 75 mW · FET 0x82</div>
           </div>
-          <div class="port-power"><b>0.11 W</b><span>过流 / 短路 0</span></div>
+          <div class="port-power"><b>0.11 W</b><span>端口输出</span></div>
         </div>
         <div class="port-row">
           <span class="port-badge">2</span>
@@ -941,7 +930,7 @@
             <div class="port-title">USB-C @2 <span class="tag info">Sink</span></div>
             <div class="port-desc">PDP 7.5 W · Vconn 90 mW · FET 0x8c</div>
           </div>
-          <div class="port-power"><b>3.26 W</b><span>过流 / 短路 0</span></div>
+          <div class="port-power"><b>3.26 W</b><span>端口输出</span></div>
         </div>
       </div>
       <div class="rows">
@@ -1009,7 +998,7 @@
           <div class="port-power"><b>—</b><span>无链路</span></div>
         </div>
       </div>
-      <div class="card-note">当前的扩展坞走 USB 3.2 通道，不会出现在雷电总线上；无连接时可在右键菜单隐藏本卡。</div>
+      <div class="card-note">扩展坞走 USB 通道时不会出现在雷电总线上。</div>
     </div>
 
     <div class="card">
@@ -1022,22 +1011,18 @@
           <span class="port-badge">1</span>
           <div class="port-main">
             <div class="port-title">USB-C @1 <span class="tag ok">已连接</span></div>
-            <div class="port-desc">CC / USB2 / DP · USB 2.1 Hub</div>
+            <div class="port-desc">配置 5.0 V × 3.00 A</div>
           </div>
-          <div class="port-power"><b>0.11 W</b><span>端口输入</span></div>
+          <div class="port-power"><b>15.0 W</b><span>PD 协商上限</span></div>
         </div>
         <div class="port-row">
           <span class="port-badge">2</span>
           <div class="port-main">
             <div class="port-title">USB-C @2 <span class="tag ok">扩展坞</span></div>
-            <div class="port-desc">CC / USB2 / USB3 / DP · 双 Hub</div>
+            <div class="port-desc">配置 5.0 V × 1.50 A</div>
           </div>
-          <div class="port-power"><b>3.26 W</b><span>端口输入</span></div>
+          <div class="port-power"><b>7.5 W</b><span>PD 协商上限</span></div>
         </div>
-      </div>
-      <div class="rows">
-        <div class="row"><span>@1 协商</span><b>PDP 15 W · USB 2.1 Hub</b></div>
-        <div class="row"><span>@2 协商</span><b>PDP 7.5 W · USB3.2 + USB2.1</b></div>
       </div>
     </div>
 
@@ -1048,24 +1033,22 @@
       </div>
       <div class="hero">
         <span class="hero-dot" style="background:var(--warm)"></span>
-        <span class="hero-num">3.26</span><span class="hero-unit">W</span>
-        <span class="hero-side">端口实测输入</span>
+        <span class="hero-num">3.89</span><span class="hero-unit">W</span>
+        <span class="hero-side">端口实测合计</span>
       </div>
       <div class="meter">
-        <i style="width:43.5%;background:linear-gradient(90deg,var(--warm),rgba(255,208,138,.72))"></i>
+        <i style="width:17%;background:linear-gradient(90deg,var(--warm),rgba(255,208,138,.72))"></i>
       </div>
-      <div class="meter-note"><span>PD 协商上限 7.5 W</span><span>已用 43%</span></div>
+      <div class="meter-note"><span>PD 协商上限合计 22.5 W</span><span>已用 17%</span></div>
       <div class="rows">
-        <div class="row"><span>PD 协商上限</span><b>7.5 W · PDPowermW</b></div>
-        <div class="row"><span>端口实时输入</span><b>3.26 W · PowerOutDetails</b></div>
-        <div class="row"><span>下游声明合计</span><b>10.48 W · 5 V × 声明电流</b></div>
+        <div class="row"><span>下游声明电流合计</span><b>2496 mA ≈ 12.48 W</b></div>
       </div>
-      <div class="card-note">下游声明值高于端口实测：部分 Hub 自供电，或按最大电流申报；三项不能相加当作整机耗电。</div>
+      <div class="card-note">三项口径不合成整机耗电；自供电 Hub 的 0 W 不代表不耗电。</div>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <span class="card-title">设备树与功耗</span>
+        <span class="card-title">USB 设备树与功耗</span>
         <span class="card-sub">5 台外设 · 声明估算</span>
       </div>
       <div class="tree">

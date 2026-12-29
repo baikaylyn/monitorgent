@@ -19,6 +19,8 @@ void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
 CGFloat MGTextWidth(NSString *text, CGFloat size, NSFontWeight weight, BOOL mono);
 void MGDrawCard(NSRect rect);
 void MGDrawBar(NSRect rect, double fraction, NSColor *color);
+/// 小号强调胶囊（角色 / 连接状态 / 记录标签）
+void MGDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint);
 void MGDrawRingDot(NSPoint center, CGFloat radius, CGFloat width, NSColor *color);
 void MGDrawDot(NSPoint center, CGFloat radius, NSColor *color);
 void MGTempAutoRange(double gMin, double gMax, BOOL hasSample, double *lo, double *hi);

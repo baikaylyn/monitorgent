@@ -13,7 +13,7 @@
 #import "MGTheme.h"
 #import "MGSpikeFilter.h"
 #import "MGProcWatch.h"
-#import "MGAnomalyToast.h"
+#import "MGToast.h"
 #import "MGUpdate.h"
 #import "MGBluetooth.h"
 #import "MGBLEBattery.h"
@@ -195,7 +195,7 @@ int MGMainSelfTest(void) {
         printf("\n");
         BOOL procOK = [MGProcWatch runSelfTest];
         printf("\n");
-        BOOL toastOK = [MGAnomalyToast runSelfTest];
+        BOOL toastOK = [MGToast runSelfTest];
         printf("\n");
         BOOL updateOK = [MGUpdate runSelfTest];
         printf("\n");
@@ -376,7 +376,16 @@ int MGRenderToastToPNG(const char *path, BOOL dark) {
         NSDictionary *summary = @{@"count": @1, @"name": @"MGHeatTest", @"score": @100,
                                   @"ratio": @65.0, @"mins": @1.0, @"watts": @5.2, @"bg": @YES,
                                   @"reason": @"能耗是自身基线 65.0 倍 · 不在前台、无可见窗口 · 已持续 1 分钟 · 同期整机升温 +9.2°C"};
-        NSImage *img = [MGAnomalyToast renderImageWithSummary:summary dark:dark];
+        NSString *reason = summary[@"reason"] ?: @"";
+        NSRange sep = [reason rangeOfString:@" · "];
+        if (sep.location != NSNotFound) reason = [reason substringFromIndex:sep.location + 3];
+        NSImage *img = [MGToast renderWithTitle:@"后台异常耗电" badge:nil
+                                      rightText:[NSString stringWithFormat:@"异常分 %.0f", [summary[@"score"] doubleValue]]
+                                       headline:[NSString stringWithFormat:@"%@ · 能耗 %.1f× 自身基线",
+                                                 summary[@"name"], [summary[@"ratio"] doubleValue]]
+                                         detail:reason footnote:nil
+                                           hint:@"点一下看详情 · 10 秒后自动收起"
+                                          width:300 height:92 tone:MGToastToneDanger dark:dark];
         NSBitmapImageRep *rep = nil;
         for (NSImageRep *r in img.representations) {
             if ([r isKindOfClass:NSBitmapImageRep.class]) { rep = (NSBitmapImageRep *)r; break; }

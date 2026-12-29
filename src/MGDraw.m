@@ -211,6 +211,20 @@ void MGDrawBar(NSRect rect, double fraction, NSColor *color) {
     [p fill];
 }
 
+void MGDrawPill(NSString *text, CGFloat x, CGFloat y, NSColor *tint) {
+    if (!text.length) return;
+    CGFloat w = MGTextWidth(text, 8.5, NSFontWeightSemibold, NO) + 10;
+    NSRect r = NSMakeRect(x, y, w, 14);
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4];
+    [[tint colorWithAlphaComponent:0.14] setFill];
+    [bp fill];
+    [[tint colorWithAlphaComponent:0.28] setStroke];
+    bp.lineWidth = 1;
+    [bp stroke];
+    MGDrawText(text, NSMakeRect(x + 5, y + 1.5, w - 10, 11), 8.5, tint,
+               NSFontWeightSemibold, NSTextAlignmentCenter, NO);
+}
+
 void MGDrawRingDot(NSPoint center, CGFloat radius, CGFloat width, NSColor *color) {
     NSRect r = NSMakeRect(center.x - radius, center.y - radius, radius * 2, radius * 2);
     NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:r];

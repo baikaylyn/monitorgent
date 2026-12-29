@@ -1,10 +1,10 @@
 {
-  "version": "1.0.7",
-  "tag": "v1.0.7",
-  "build": 68,
-  "dmg": "MonitorGent-1.0.7.dmg",
-  "sha256": "2e0cd55307cab375883dc8e20453ef3ef0da18331bca23a70635996fc518d7c7",
-  "size": 1552584,
-  "published_at": "2026-12-29T11:17:00+0800",
-  "notes": "新增「电路」「接口」两页与反向供电即时记录/弹窗通知；历史库 schema 升 v2。"
+  "version": "1.0.8",
+  "tag": "v1.0.8",
+  "build": 69,
+  "dmg": "MonitorGent-1.0.8.dmg",
+  "sha256": "c671366be86fbd1d5a0d8c26acaf602523be8c5b6c51496ad2e00ab429a5ce9c",
+  "size": 1534674,
+  "published_at": "2026-12-29T11:33:00+0800",
+  "notes": "模块内容去重：电池页移除重复适配器卡，电路页改名供电遥测并精简端口行，接口页去掉重复协商/预算行，传感器系统卡去重；三个弹窗合并为 MGToast，公共胶囊与进度条绘制统一。"
 }

@@ -85,6 +85,8 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
         _tempRowLimit = 20;
         _cpuRowLimit = 6;
         _glassEnabled = YES;
+        _customBorderAlpha = 0;
+        _customHeaderWashAlpha = 0;
         self.wantsLayer = YES;
     }
     return self;
@@ -201,7 +203,38 @@ NSArray<NSNumber *> *MGDefaultPagesForFanCount(int fanCount) {
 - (void)setDiskWriteHistory:(NSArray<NSNumber *> *)v { _diskWriteHistory = [v copy];  [self setNeedsDisplay:YES]; }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    if (_glassEnabled) {
+    if (_customPanelFill || _customBorderAlpha > 0) {
+        // 轻墨托底 / 卡片托底 / 轻雾玻璃：自定义底色（轻雾玻璃交给下层 NSVisualEffectView 模糊），
+        // 再补一圈 1 px 圆角描边。离屏渲染时给 backdrop 仅用于预览核对。
+        if (_renderBackdrop) {
+            [_renderBackdrop setFill];
+            NSRectFill(self.bounds);
+        }
+        if (_customPanelFill) {
+            [_customPanelFill setFill];
+            NSRectFill(self.bounds);
+        }
+        if (_customHeaderWashAlpha > 0) {
+            NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:self.bounds
+                                                                  xRadius:kMGRadius
+                                                                  yRadius:kMGRadius];
+            [NSGraphicsContext saveGraphicsState];
+            [clip addClip];
+            [[NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:12.0/255.0
+                                 alpha:_customHeaderWashAlpha] setFill];
+            NSRectFill(NSMakeRect(0, 0, self.bounds.size.width, 108));
+            [NSGraphicsContext restoreGraphicsState];
+        }
+        if (_customBorderAlpha > 0) {
+            NSRect borderRect = NSInsetRect(self.bounds, 0.5, 0.5);
+            NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:borderRect
+                                                                   xRadius:kMGRadius
+                                                                   yRadius:kMGRadius];
+            [[NSColor colorWithWhite:1.0 alpha:_customBorderAlpha] setStroke];
+            border.lineWidth = 1.0;
+            [border stroke];
+        }
+    } else if (_glassEnabled) {
         // 玻璃：底色交给 NSPopover 的毛玻璃材质，这里叠一整层液态玻璃光效。
         // 离屏预览没有真实毛玻璃，用 renderBackdrop 铺一层与 solid 同款的不透明渐变，
         // 保证底色正确（直接 setFill + NSRectFill 在翻转离屏上下文里不生效）。

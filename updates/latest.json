@@ -1,10 +1,10 @@
 {
-  "version": "1.0.9",
-  "tag": "v1.0.9",
-  "build": 70,
-  "dmg": "MonitorGent-1.0.9.dmg",
-  "sha256": "fe98baeed30081f99298b8d73d51b14f0d2e76e0734110b1e704aa42d6b365ef",
-  "size": 1536109,
-  "published_at": "2026-12-29T12:06:00+0800",
-  "notes": "修复面板缓动动画期间电路/接口页一直显示等待数据：补齐缓动快照漏拷的 powerSource、interfaces 等字段。"
+  "version": "1.0.10",
+  "tag": "v1.0.10",
+  "build": 71,
+  "dmg": "MonitorGent-1.0.10.dmg",
+  "sha256": "5ddec7e5037e1440a9879f4d43ad62b90e8cb9ff90a541f18d803598644f4cb0",
+  "size": 1545610,
+  "published_at": "2026-12-29T14:29:00+0800",
+  "notes": "面板材质重做：修复全透明描边看不清，新增轻雾玻璃（默认）/ 轻墨托底 / 卡片托底三档可读性材质，右键「面板材质」可切换；主面板不再随应用失活自动关闭。"
 }

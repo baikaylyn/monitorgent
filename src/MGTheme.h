@@ -49,6 +49,16 @@ NSColor *MGPressureTextColor(int level);
 NSFont *MGFont(CGFloat size, NSFontWeight weight, BOOL mono);
 NSGradient *MGGradient(NSColor *color, NSArray<NSColor *> *stops, int kind);
 
+// 可读性透明/描边系列材质：A 轻墨托底 / B 卡片托底 / C 轻雾玻璃
+typedef NS_ENUM(NSInteger, MGSurfaceMode) {
+    MGSurfaceNormal = 0,
+    MGSurfaceInk,       // A 轻墨托底：面板 58% 深墨 + 卡片 4% 白
+    MGSurfaceCard,      // B 卡片托底：面板透明 + 卡片 58% 深底
+    MGSurfaceMist,      // C 轻雾玻璃：面板 22% 深墨 + 背景模糊 + 卡片 5% 白
+};
+void MGSetSurfaceMode(MGSurfaceMode mode);
+MGSurfaceMode MGGetSurfaceMode(void);
+
 // 高频缓存色（dynamicProvider 每次新建对象会造成堆压力）
 NSColor *MGCardFill(void);
 NSColor *MGCardBorder(void);

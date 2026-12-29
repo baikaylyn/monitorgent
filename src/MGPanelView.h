@@ -124,6 +124,12 @@ NSString *MGPageTitle(MGPage page);
 /// 玻璃风格：YES 让系统毛玻璃透上来，NO 由面板自己铺不透明底
 @property (nonatomic) BOOL glassEnabled;
 
+/// 轻墨托底 / 卡片托底 / 轻雾玻璃：自定义面板底色与 1 px 描边
+@property (nonatomic, strong) NSColor *customPanelFill;
+@property (nonatomic) CGFloat customBorderAlpha;
+/// 卡片托底方案：给顶部标题 / 页签区加一条深色托底（0 表示关闭），避免透明表头压在文字上
+@property (nonatomic) CGFloat customHeaderWashAlpha;
+
 /// 仅离屏渲染使用：玻璃风格下没有真实毛玻璃可透，用这层假底代替（运行时不设置）
 @property (nonatomic, strong, nullable) NSColor *renderBackdrop;
 

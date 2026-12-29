@@ -161,16 +161,28 @@ void MGDrawText(NSString *text, NSRect rect, CGFloat size, NSColor *color,
     });
 
     int ai = (align == NSTextAlignmentRight) ? 1 : (align == NSTextAlignmentCenter ? 2 : 0);
-    NSString *key = [NSString stringWithFormat:@"%@|%.1f|%.0f|%d|%d|%p",
-              text, size, (double)weight, (int)mono, ai, (__bridge void *)color];
+    MGSurfaceMode surface = MGGetSurfaceMode();
+    BOOL shadowed = (surface != MGSurfaceNormal);
+    NSString *key = [NSString stringWithFormat:@"%@|%.1f|%.0f|%d|%d|%p|%d",
+              text, size, (double)weight, (int)mono, ai, (__bridge void *)color, (int)surface];
     NSAttributedString *as = cache[key];
     if (!as) {
         if (cache.count > 600) [cache removeAllObjects];
- as = [[NSAttributedString alloc] initWithString:text attributes:@{
-     NSFontAttributeName: MGFont(size, weight, mono),
-     NSForegroundColorAttributeName: color,
-     NSParagraphStyleAttributeName: alignStyles[ai],
-        }];
+        static NSShadow *outlineShadow;
+        static dispatch_once_t shadowOnce;
+        dispatch_once(&shadowOnce, ^{
+            outlineShadow = [[NSShadow alloc] init];
+            outlineShadow.shadowColor = [NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.58];
+            outlineShadow.shadowBlurRadius = 4.5;
+            outlineShadow.shadowOffset = NSMakeSize(0, 0);
+        });
+        NSMutableDictionary *attrs = [@{
+            NSFontAttributeName: MGFont(size, weight, mono),
+            NSForegroundColorAttributeName: color,
+            NSParagraphStyleAttributeName: alignStyles[ai],
+        } mutableCopy];
+        if (shadowed) attrs[NSShadowAttributeName] = outlineShadow;
+        as = [[NSAttributedString alloc] initWithString:text attributes:attrs];
         cache[key] = as;
     }
     [as drawInRect:rect];

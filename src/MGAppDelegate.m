@@ -12,6 +12,7 @@
 #import "MGToast.h"
 #import <UserNotifications/UserNotifications.h>
 #import "MGMenuPanel.h"
+#import "MGTheme.h"
 #import <ServiceManagement/ServiceManagement.h>
 #include <unistd.h>
 #include <math.h>
@@ -35,7 +36,14 @@ typedef NS_ENUM(NSInteger, MGAppearance) {
 typedef NS_ENUM(NSInteger, MGStyle) {
     MGStyleGlass = 0,
     MGStyleSolid,
+    MGStyleInk,         // A 轻墨托底：58% 深墨 + 1px 亮边
+    MGStyleCard,        // B 卡片托底：面板透明 + 卡片 58% 深底
+    MGStyleMist,        // C 轻雾玻璃：深墨 + 背景模糊 + 1px 亮边
 };
+
+static BOOL MGStyleIsTransparent(MGStyle style) {
+    return style == MGStyleInk || style == MGStyleCard || style == MGStyleMist;
+}
 
 typedef NS_ENUM(NSInteger, MGStatusMode) {
     MGStatusModeMemoryUsed = 0,   // 内存占用 %（默认，和压力胶囊图标同属内存语义）
@@ -143,7 +151,7 @@ static NSString *MGColorLabel(NSColor *color) {
 
 static NSString *const kMGConfigVersionKey = @"MGConfigVersion";
 static NSString *const kMGAppearanceKey = @"MGAppearance";     // 0 跟随系统 / 1 浅色 / 2 深色
-static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心
+static NSString *const kMGStyleKey      = @"MGStyle";          // 0 玻璃 / 1 实心 / 2 轻墨 / 3 卡片 / 4 轻雾
 static NSString *const kMGIconStyleKey  = @"MGIconStyle";      // 0 胶囊液柱 / 1 空心圆环
 // 隐藏的页（元素为 MGPage 的 NSNumber）。没这个 key = 全显示
 static NSString *const kMGHiddenPagesKey = @"MGHiddenPages";
@@ -160,6 +168,11 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
 @implementation MGAppDelegate {
     NSStatusItem *_statusItem;
     NSPopover *_popover;
+    NSView *_popoverHost;          // 透明描边样式开启时，滚动视图会临时搬到这里（无边框透明面板）
+    NSPanel *_clearPanel;
+    NSVisualEffectView *_clearBlurView;   // 轻雾玻璃：面板下层背景模糊
+    id _panelGlobalMonitor;
+    id _panelLocalMonitor;
     NSScrollView *_scrollView;
     MGPanelView *_panelView;
     NSPanel *_menuPanel;
@@ -267,6 +280,15 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     if (enableAutostartOnLaunch) {
         [defaults setInteger:5 forKey:kMGConfigVersionKey];
     }
+    // v6/v7：默认切到可读性最好的「轻雾玻璃」；右键 > 面板材质 可在 轻雾 / 轻墨 / 卡片 / 玻璃 / 实心 间切换
+    if ([defaults integerForKey:kMGConfigVersionKey] < 6) {
+        [defaults setInteger:6 forKey:kMGConfigVersionKey];
+        [defaults setInteger:MGStyleInk forKey:kMGStyleKey];
+    }
+    if ([defaults integerForKey:kMGConfigVersionKey] < 7) {
+        [defaults setInteger:7 forKey:kMGConfigVersionKey];
+        [defaults setInteger:MGStyleMist forKey:kMGStyleKey];
+    }
     // 0.7 起默认显示电池温度副读数；只在从未设置过时写入，尊重用户后续选择
     if (![defaults objectForKey:kMGExtraKey]) {
         [defaults setInteger:MGStatusExtraBatteryTemp forKey:kMGExtraKey];
@@ -355,10 +377,10 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
     _alerts.onEvent = ^(MGAlertEvent *event) {
         __strong typeof(weakSelfInit) self = weakSelfInit;
         if (!self) return;
-        if (self->_popover.isShown || self->_forcePanelSync) {
+        if ([self isPanelShown] || self->_forcePanelSync) {
             self->_panelView.alertEvents = [self->_alerts recentEvents];
         }
-        if (self->_popover.isShown && self->_panelView.page == MGPageHistory) {
+        if ([self isPanelShown] && self->_panelView.page == MGPageHistory) {
             [self resizePanelToFit];
         }
     };
@@ -401,7 +423,7 @@ static NSUInteger MGHistoryCapacity(NSTimeInterval interval) {
             __strong typeof(weakSelfInit) self = weakSelfInit;
             if (!self) return;
             self->_panelView.page = (MGPage)pg;
-            if (self->_popover.isShown) [self togglePopover];
+            if (![self isPanelShown]) [self togglePopover];
             [self togglePopover];
             [self resizePanelToFit];
         });
@@ -484,6 +506,8 @@ static const CGFloat kMGStatusIconSize = 16;
     _scrollView.hasVerticalScroller = NO;
     _scrollView.hasHorizontalScroller = NO;
     _scrollView.drawsBackground = NO;
+    _scrollView.contentView.drawsBackground = NO;
+    _scrollView.contentView.backgroundColor = [NSColor clearColor];
     _scrollView.borderType = NSNoBorder;
     _scrollView.automaticallyAdjustsContentInsets = NO;
     _scrollView.contentView.contentInsets = NSEdgeInsetsZero;
@@ -495,6 +519,7 @@ static const CGFloat kMGStatusIconSize = 16;
     _scrollView.documentView = _panelView;
     [container addSubview:_scrollView];
 
+    _popoverHost = container;
     NSViewController *vc = [[NSViewController alloc] init];
     vc.view = container;
 
@@ -582,7 +607,7 @@ static const CGFloat kMGStatusIconSize = 16;
         __strong typeof(weakSelf) self2 = weakSelf;
         if (!self2) return;
         [self2 syncFanPanel];
-        if (self2->_popover.isShown) [self2 resizePanelToFit];
+        if ([self2 isPanelShown]) [self2 resizePanelToFit];
     };
 
     _panelView.onFanModeChanged = ^(NSInteger mode) {
@@ -597,7 +622,7 @@ static const CGFloat kMGStatusIconSize = 16;
             [c noteModeEvent:(MGFanMode)mode];
         }
         [self2 syncFanPanel];
-        if (self2->_popover.isShown) [self2 resizePanelToFit];
+        if ([self2 isPanelShown]) [self2 resizePanelToFit];
     };
 
     _panelView.onFanManualPercentChanged = ^(double percent) {
@@ -621,7 +646,7 @@ static const CGFloat kMGStatusIconSize = 16;
         if (!self2) return;
         [[MGFanControl shared] handbackToSystemWithReason:@"用户点恢复系统控制"];
         [self2 syncFanPanel];
-        if (self2->_popover.isShown) [self2 resizePanelToFit];
+        if ([self2 isPanelShown]) [self2 resizePanelToFit];
     };
 
     _panelView.onFanInstallHelper = ^{
@@ -637,7 +662,7 @@ static const CGFloat kMGStatusIconSize = 16;
             self3->_panelView.fanInstalling = NO;
             self3->_panelView.fanControlNote = message ?: @"";
             [self3 syncFanPanel];
-            if (self3->_popover.isShown) [self3 resizePanelToFit];
+            if ([self3 isPanelShown]) [self3 resizePanelToFit];
         }];
     };
 
@@ -700,10 +725,133 @@ static const CGFloat kMGStatusIconSize = 16;
     if ([alert runModal] == NSAlertFirstButtonReturn) [u startUpdate];
 }
 
+- (BOOL)isPanelShown {
+    return _popover.isShown || (_clearPanel && _clearPanel.isVisible);
+}
+
+- (NSWindow *)mainPanelWindow {
+    if (MGStyleIsTransparent(_style) && _clearPanel && _clearPanel.isVisible) return _clearPanel;
+    return _popover.contentViewController.view.window ?: _clearPanel;
+}
+
+/// 轻墨 / 卡片 / 轻雾样式的宿主：无边框透明 NSPanel（NSPopover 自带系统材质，无法自定义透明度）
+- (void)ensureClearPanel {
+    if (_clearPanel) return;
+    NSPanel *p = [[MGMenuPanel alloc] initWithContentRect:NSMakeRect(0, 0, [MGPanelView panelWidth], 480)
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+    p.opaque = NO;
+    p.backgroundColor = [NSColor clearColor];
+    p.hasShadow = NO;
+    p.level = NSPopUpMenuWindowLevel;
+    p.hidesOnDeactivate = NO;
+    p.movableByWindowBackground = NO;
+    p.releasedWhenClosed = NO;
+    p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                           NSWindowCollectionBehaviorFullScreenAuxiliary |
+                           NSWindowCollectionBehaviorStationary;
+    // 透明描边直接压在壁纸上，固定按深色外观解析文字色，避免浅色系统下主文字变黑
+    p.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, [MGPanelView panelWidth], 480)];
+    host.wantsLayer = YES;
+    host.layer.backgroundColor = [NSColor clearColor].CGColor;
+    p.contentView = host;
+
+    // 轻雾玻璃：放在滚动视图下层的系统背景模糊（默认隐藏，仅 C 方案显示）
+    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:host.bounds];
+    blur.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    blur.material = NSVisualEffectMaterialHUDWindow;
+    blur.state = NSVisualEffectStateActive;
+    blur.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    blur.hidden = YES;
+    [host addSubview:blur];
+    _clearBlurView = blur;
+    _clearPanel = p;
+}
+
+- (void)removeClearPanelMonitors {
+    if (_panelGlobalMonitor) {
+        [NSEvent removeMonitor:_panelGlobalMonitor];
+        _panelGlobalMonitor = nil;
+    }
+    if (_panelLocalMonitor) {
+        [NSEvent removeMonitor:_panelLocalMonitor];
+        _panelLocalMonitor = nil;
+    }
+}
+
+- (void)installClearPanelMonitors {
+    if (_panelGlobalMonitor) return;
+    __weak typeof(self) weakSelf = self;
+    _panelGlobalMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:
+        (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown)
+        handler:^(NSEvent *event) {
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return;
+            if (s->_clearPanel.isVisible) [s hideMainPanel];
+        }];
+    _panelLocalMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown | NSEventMaskKeyDown)
+        handler:^NSEvent *(NSEvent *event) {
+            __strong typeof(weakSelf) s = weakSelf;
+            if (!s) return event;
+            if (!s->_clearPanel.isVisible) return event;
+            if (event.type == NSEventTypeKeyDown) {
+                if (event.keyCode == 53) {          // Esc
+                    [s hideMainPanel];
+                    return nil;
+                }
+                return event;
+            }
+            NSPoint p = [NSEvent mouseLocation];
+            if (NSPointInRect(p, s->_clearPanel.frame)) return event;
+            NSWindow *w = s->_statusItem.button.window;
+            if (w && NSPointInRect(p, w.frame)) return event;   // 点状态栏图标交给按钮自己切换
+            [s hideMainPanel];
+            return event;
+        }];
+}
+
+- (void)hostScrollViewIn:(NSView *)host {
+    if (!host || _scrollView.superview == host) return;
+    [_scrollView removeFromSuperview];
+    _scrollView.frame = host.bounds;
+    _scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [host addSubview:_scrollView];
+}
+
+- (void)layoutClearPanelWithSize:(NSSize)size {
+    [self ensureClearPanel];
+    NSStatusBarButton *button = _statusItem.button;
+    NSWindow *btnWin = button.window;
+    NSScreen *screen = btnWin.screen ?: [NSScreen mainScreen];
+    NSRect vis = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+    NSRect btn = btnWin ? btnWin.frame : NSMakeRect(NSMaxX(vis) - 40, 0, 24, 24);
+    CGFloat x = NSMidX(btn) - size.width / 2.0;
+    x = MAX(NSMinX(vis) + 8, MIN(x, NSMaxX(vis) - size.width - 8));
+    CGFloat yTop = NSMinY(btn) - 5.0;
+    CGFloat y = MAX(NSMinY(vis) + 8, yTop - size.height);
+    [_clearPanel setFrame:NSMakeRect(round(x), round(y), size.width, size.height) display:YES];
+    _clearPanel.contentView.frame = NSMakeRect(0, 0, size.width, size.height);
+    _clearBlurView.frame = _clearPanel.contentView.bounds;
+    _scrollView.frame = _clearPanel.contentView.bounds;
+}
+
+- (void)hideMainPanel {
+    if (_popover.isShown) [_popover performClose:nil];
+    if (_clearPanel.isVisible) {
+        [_clearPanel orderOut:nil];
+        [self removeClearPanelMonitors];
+        [_panelView setAnimating:NO];
+    }
+}
+
 - (void)togglePopover {
     [_toast dismiss];
-    if (_popover.isShown) {
-        [_popover performClose:nil];
+    if ([self isPanelShown]) {
+        [self hideMainPanel];
         return;
     }
     // 打开瞬间先用缓存刷新一次，并把尺寸算准，否则首帧会被旧的 contentSize 裁掉底部
@@ -730,13 +878,22 @@ static const CGFloat kMGStatusIconSize = 16;
                 button.window ? "有" : "无", button.title.UTF8String);
     }
 
-    [_popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
+    if (MGStyleIsTransparent(_style)) {
+        [self ensureClearPanel];
+        [self hostScrollViewIn:_clearPanel.contentView];
+        [self resizePanelToFit];
+        [NSApp activateIgnoringOtherApps:YES];
+        [_clearPanel makeKeyAndOrderFront:nil];
+        [self installClearPanelMonitors];
+    } else {
+        [_popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
+    }
     [_panelView setAnimating:YES];   // 淡入 + 环形扫入
 
     if (getenv("MG_DEBUG_POPOVER")) {
-        fprintf(stderr, "[debug] popover shown=%s at %s\n",
-                _popover.isShown ? "是" : "否",
-                NSStringFromRect(_popover.contentViewController.view.window.frame).UTF8String);
+        fprintf(stderr, "[debug] panel shown=%s at %s\n",
+                [self isPanelShown] ? "是" : "否",
+                NSStringFromRect([self mainPanelWindow].frame).UTF8String);
     }
 }
 
@@ -752,7 +909,41 @@ static const CGFloat kMGStatusIconSize = 16;
             _popover.appearance = nil;   // 跟随系统
             break;
     }
+    MGSurfaceMode surface = MGSurfaceNormal;
+    if (_style == MGStyleInk) surface = MGSurfaceInk;
+    else if (_style == MGStyleCard) surface = MGSurfaceCard;
+    else if (_style == MGStyleMist) surface = MGSurfaceMist;
+    MGSetSurfaceMode(surface);
     _panelView.glassEnabled = (_style == MGStyleGlass);
+    _panelView.customPanelFill = nil;
+    _panelView.customBorderAlpha = 0;
+    _panelView.customHeaderWashAlpha = 0;
+    if (_style == MGStyleInk) {
+        // 真机窗口里常有高对比白字，50% 仍会透字；58% 既能保留壁纸轮廓又能稳住白字对比
+        _panelView.customPanelFill = [NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:11.0/255.0 alpha:0.58];
+        _panelView.customBorderAlpha = 0.30;
+    } else if (_style == MGStyleCard) {
+        // 面板本身保持全透明，托底交给每张卡片（MGCardFill 58% 深底）与顶部表头暗带
+        _panelView.customBorderAlpha = 0.26;
+        _panelView.customHeaderWashAlpha = 0.58;
+    } else if (_style == MGStyleMist) {
+        // 深墨叠加在系统模糊层之上，避免模糊层过暗；具体透明度在真机截图里再校
+        _panelView.customPanelFill = [NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:11.0/255.0 alpha:0.10];
+        _panelView.customBorderAlpha = 0.28;
+    }
+
+    if (MGStyleIsTransparent(_style)) {
+        [self ensureClearPanel];
+        if ([self isPanelShown]) [self hideMainPanel];
+        _clearBlurView.hidden = (_style != MGStyleMist);
+        [self hostScrollViewIn:_clearPanel.contentView];
+        _clearPanel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    } else {
+        if (_clearPanel.isVisible) [self hideMainPanel];
+        _clearBlurView.hidden = YES;
+        if (_popoverHost) [self hostScrollViewIn:_popoverHost];
+    }
+    [self resizePanelToFit];
     [_panelView setNeedsDisplay:YES];
 }
 
@@ -784,19 +975,22 @@ static const CGFloat kMGStatusIconSize = 16;
     CGFloat visibleH = MIN(natural.height, _panelView.maxHeight > 0 ? _panelView.maxHeight : CGFLOAT_MAX);
     NSSize size = NSMakeSize(natural.width, visibleH);
 
-    NSView *container = _scrollView.superview;
-    if (container) {
-        NSRect cf = container.frame;
-        cf.size = size;
-        container.frame = cf;
+    if (MGStyleIsTransparent(_style)) {
+        [self layoutClearPanelWithSize:size];
+    } else {
+        NSView *container = _scrollView.superview ?: _popoverHost;
+        if (container) {
+            NSRect cf = container.frame;
+            cf.size = size;
+            container.frame = cf;
+        }
+        if (container) _scrollView.frame = container.bounds;
+        if (fabs(_popover.contentSize.height - size.height) > 0.5) {
+            _popover.contentSize = size;
+        }
     }
-    _scrollView.frame = container.bounds;
 
     _panelView.frame = NSMakeRect(0, 0, natural.width, natural.height);
-
-    if (fabs(_popover.contentSize.height - size.height) > 0.5) {
-        _popover.contentSize = size;
-    }
 }
 
 #pragma mark - 采样回调
@@ -879,7 +1073,7 @@ static const CGFloat kMGStatusIconSize = 16;
             [_alerts emitExternalRule:MGAlertRuleRunaway
                                detail:[NSString stringWithFormat:@"%@ · %@",
                                        a.name, a.reason]];
-            if (!_popover.isShown) {
+            if (![self isPanelShown]) {
                 __weak typeof(self) weakSelf = self;
                 [self showAnomalyToastWithSummary:_procWatch.summary
                                        anchorView:_statusItem.button
@@ -932,7 +1126,7 @@ static const CGFloat kMGStatusIconSize = 16;
 
     // 面板收起时只维护后台数据，不把十几项属性逐帧写进视图、也不触发重绘；
     // 打开面板时会用 _forcePanelSync 强制同步一次最新快照。
-    if (_popover.isShown || _forcePanelSync) {
+    if ([self isPanelShown] || _forcePanelSync) {
         _panelView.snapshot = snapshot;
         _panelView.procWatchSummary = _procWatch.summary;
         {
@@ -960,7 +1154,7 @@ static const CGFloat kMGStatusIconSize = 16;
         _panelView.historyAlertDays = [_alerts dailyCountMap];
     }
 
-    if (_popover.isShown) {
+    if ([self isPanelShown]) {
         if (_panelView.page == MGPageHistory) [self prefetchHistoryIfNeeded];
         [self resizePanelToFit];
     }
@@ -1081,7 +1275,7 @@ static const CGFloat kMGStatusIconSize = 16;
 /// 进程图标只能在主线程碰 AppKit，采样线程只给出 pid
 - (void)attachProcessIcons:(MGSnapshot *)snapshot {
     MGPage page = _panelView.page;
-    if (!(_popover.isShown || _forcePanelSync) ||
+    if (!([self isPanelShown] || _forcePanelSync) ||
         (page != MGPageMemory && page != MGPageOverview)) return; // 面板隐藏或不在进程页就别花开销
     NSArray<MGProcessInfo *> *targets = (page == MGPageOverview)
         ? snapshot.topCPUProcesses : snapshot.topProcesses;
@@ -1403,7 +1597,7 @@ static const CGFloat kMGStatusIconSize = 16;
 
 - (void)applyPageVisibility {
     _panelView.visiblePages = [self visiblePages];
-    if (_popover.isShown) [self resizePanelToFit];
+    if ([self isPanelShown]) [self resizePanelToFit];
     [self logVisiblePagesIfDebug];
 }
 
@@ -1462,6 +1656,7 @@ static const CGFloat kMGStatusIconSize = 16;
 #pragma mark - 右键菜单
 
 - (void)showMenu {
+    [self hideMainPanel];
     if (_menuPanel.isVisible) {
         [self closeMenuPanel];
         return;
@@ -1799,7 +1994,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
         [s closeMenuPanel];
-        if (!s->_popover.isShown) [s togglePopover];
+        if (![s isPanelShown]) [s togglePopover];
     };
 
     // ---- 检查更新（只谈版本，不暴露仓库信息）
@@ -1930,7 +2125,14 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
     textColorRow.onActivate = ^{ [weakSelf toggleMenuFlyoutForKind:7 fromRow:wTextColorRow]; };
 
     // ---- 面板显示 ----
-    NSString *styleTitle = (_style == MGStyleSolid) ? @"实心" : @"玻璃";
+    NSString *styleTitle = @"玻璃";
+    switch (_style) {
+        case MGStyleSolid: styleTitle = @"实心"; break;
+        case MGStyleInk:   styleTitle = @"轻墨托底"; break;
+        case MGStyleCard:  styleTitle = @"卡片托底"; break;
+        case MGStyleMist:  styleTitle = @"轻雾玻璃"; break;
+        default: break;
+    }
     NSString *panelDetail = [NSString stringWithFormat:@"%lu 页 · %@",
                              (unsigned long)[self visiblePages].count, styleTitle];
     MGMenuRowView *panelRow = [self mgAddRowTo:root y:&y width:W height:rowH
@@ -2116,7 +2318,11 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
         }
         addSep();
         addSection(@"面板材质");
-        for (NSArray *pair in @[@[@"玻璃（半透明）", @(MGStyleGlass)], @[@"实心（不透明）", @(MGStyleSolid)]]) {
+        for (NSArray *pair in @[@[@"玻璃（半透明）", @(MGStyleGlass)],
+                                @[@"实心（不透明）", @(MGStyleSolid)],
+                                @[@"轻墨托底", @(MGStyleInk)],
+                                @[@"卡片托底", @(MGStyleCard)],
+                                @[@"轻雾玻璃", @(MGStyleMist)]]) {
             NSInteger tag = [pair[1] integerValue];
             MGMenuRowView *r = addRow(pair[0], nil, nil);
             r.showCheck = YES;
@@ -2479,6 +2685,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 
 - (void)mgMenuAppResignedActive:(NSNotification *)note {
     [self closeMenuPanel];
+    // 主面板不跟着失活关闭：点其他应用时由全局鼠标监听收起；后台启动/未抢到焦点时也能正常停留
 }
 
 #pragma mark - 睡眠 / 合盖前交还
@@ -2541,7 +2748,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 
 - (void)openIOPage:(id)sender {
     _panelView.page = MGPageIO;
-    if (!_popover.isShown) {
+    if (![self isPanelShown]) {
         [self togglePopover];
     } else {
         [self resizePanelToFit];
@@ -2678,7 +2885,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 
 - (void)openCircuitPage:(id)sender {
     _panelView.page = MGPageCircuit;
-    if (!_popover.isShown) {
+    if (![self isPanelShown]) {
         [self togglePopover];
     } else {
         [self resizePanelToFit];
@@ -2688,7 +2895,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 - (void)openHistoryPage:(id)sender {
     _panelView.page = MGPageHistory;
     _historyFetchedAt = 0;
-    if (!_popover.isShown) {
+    if (![self isPanelShown]) {
         [self togglePopover];
     } else {
         [self prefetchHistoryIfNeeded];
@@ -2739,7 +2946,7 @@ static BOOL MGStatusExtraAvailable(MGStatusExtra e, MGSnapshot *s) {
 - (void)clearAlertEvents:(id)sender {
     [_alerts clearEvents];
     _panelView.alertEvents = @[];
-    if (_popover.isShown) [self resizePanelToFit];
+    if ([self isPanelShown]) [self resizePanelToFit];
 }
 
 - (void)revealInFinder:(id)sender {

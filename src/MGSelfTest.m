@@ -750,6 +750,28 @@ static int MGRenderPanelCommon(MGSnapshot *snap,
         // 离屏没有真实毛玻璃。默认按线上默认的「实心」渲染，才能核对真机观感；
         // 想单独看玻璃光效时设 MG_RENDER_GLASS=1。
         panel.glassEnabled = getenv("MG_RENDER_GLASS") ? YES : NO;
+        // 想单独看轻墨 / 卡片 / 轻雾材质时设 MG_RENDER_SURFACE=ink|card|mist：
+        // 按深色外观 + 暖色壁纸假底预览（轻雾的模糊在离屏里用浅一层底色近似）
+        const char *surfaceEnv = getenv("MG_RENDER_SURFACE");
+        if (surfaceEnv) {
+            panel.glassEnabled = NO;
+            panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            panel.renderBackdrop = [NSColor colorWithSRGBRed:0.54 green:0.43 blue:0.36 alpha:1.0];
+            if (strcmp(surfaceEnv, "ink") == 0) {
+                MGSetSurfaceMode(MGSurfaceInk);
+                panel.customPanelFill = [NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:11.0/255.0 alpha:0.58];
+                panel.customBorderAlpha = 0.30;
+            } else if (strcmp(surfaceEnv, "card") == 0) {
+                MGSetSurfaceMode(MGSurfaceCard);
+                panel.customPanelFill = nil;
+                panel.customBorderAlpha = 0.26;
+                panel.customHeaderWashAlpha = 0.58;
+            } else if (strcmp(surfaceEnv, "mist") == 0) {
+                MGSetSurfaceMode(MGSurfaceMist);
+                panel.customPanelFill = [NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:11.0/255.0 alpha:0.22];
+                panel.customBorderAlpha = 0.28;
+            }
+        }
 
         // 面板是翻转坐标系。手写 CTM 翻转绕不过 AppKit 的文字绘制（文字会倒过来），
         // 必须用 lockFocusFlipped:，让 NSGraphicsContext 自己知道这是翻转环境。

@@ -16,16 +16,16 @@
 	<string>MonitorGent</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<key>MGHistorySchemaVersion</key>
-	<integer>2</integer>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.9</string>
+	<string>1.0.10</string>
 	<key>CFBundleVersion</key>
-	<string>70</string>
+	<string>71</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>MGHistorySchemaVersion</key>
+	<integer>2</integer>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>读取已连接蓝牙设备的名称与电量（含低功耗蓝牙设备的电池服务），仅在本机 I/O 面板显示；不会上传数据。</string>
 	<key>NSHighResolutionCapable</key>

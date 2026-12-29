@@ -49,20 +49,63 @@ NSColor *MGAdaptiveRGB(double dr, double dg, double db,
 
 // 这些颜色每帧要被调用几十次，必须复用实例：
 // NSColor 的 dynamicProvider 每次调用都会新建对象，60/120fps 下就是明显的堆压力。
-#define MG_CACHED_COLOR(name, expr) \
+// 每项缓存普通 / A 轻墨 / B 卡片 / C 轻雾四套状态，绘制时只做一次分支，不产生额外对象。
+static MGSurfaceMode gMGSurfaceMode = MGSurfaceNormal;
+MGSurfaceMode MGGetSurfaceMode(void) { return gMGSurfaceMode; }
+void MGSetSurfaceMode(MGSurfaceMode mode) { gMGSurfaceMode = mode; }
+
+#define MG_CACHED_COLOR_SURFACE(name, normalExpr, inkExpr, cardExpr, mistExpr) \
     NSColor *name(void) { \
-        static NSColor *c; static dispatch_once_t once; \
- dispatch_once(&once, ^{ c = (expr); }); \
-        return c; \
+        static NSColor *normal, *ink, *card, *mist; static dispatch_once_t once; \
+        dispatch_once(&once, ^{ \
+            normal = (normalExpr); \
+            ink = (inkExpr); \
+            card = (cardExpr); \
+            mist = (mistExpr); \
+        }); \
+        switch (gMGSurfaceMode) { \
+            case MGSurfaceInk: return ink; \
+            case MGSurfaceCard: return card; \
+            case MGSurfaceMist: return mist; \
+            default: return normal; \
+        } \
     }
 
-MG_CACHED_COLOR(MGCardFill,    MGAdaptive(1.0, 0.09, 1.0, 0.55))
-MG_CACHED_COLOR(MGCardBorder,  MGAdaptive(1.0, 0.11, 0.0, 0.05))
-MG_CACHED_COLOR(MGTrackFill,   MGAdaptive(1.0, 0.10, 0.0, 0.07))
-MG_CACHED_COLOR(MGSecondary,   MGAdaptive(1.0, 0.66, 0.0, 0.60))
-MG_CACHED_COLOR(MGTertiary,    MGAdaptive(1.0, 0.44, 0.0, 0.44))
-MG_CACHED_COLOR(MGSelHover,    MGAdaptive(1.0, 0.06, 0.0, 0.045))
-MG_CACHED_COLOR(MGDivider,     MGAdaptive(1.0, 0.18, 0.0, 0.10))
+MG_CACHED_COLOR_SURFACE(MGCardFill,
+    MGAdaptive(1.0, 0.09, 1.0, 0.55),
+    [NSColor colorWithWhite:1.0 alpha:0.04],
+    [NSColor colorWithSRGBRed:6.0/255.0 green:8.0/255.0 blue:12.0/255.0 alpha:0.58],
+    [NSColor colorWithWhite:1.0 alpha:0.05])
+MG_CACHED_COLOR_SURFACE(MGCardBorder,
+    MGAdaptive(1.0, 0.11, 0.0, 0.05),
+    [NSColor colorWithWhite:1.0 alpha:0.14],
+    [NSColor colorWithWhite:1.0 alpha:0.13],
+    [NSColor colorWithWhite:1.0 alpha:0.14])
+MG_CACHED_COLOR_SURFACE(MGTrackFill,
+    MGAdaptive(1.0, 0.10, 0.0, 0.07),
+    [NSColor colorWithWhite:1.0 alpha:0.07],
+    [NSColor colorWithWhite:1.0 alpha:0.08],
+    [NSColor colorWithWhite:1.0 alpha:0.07])
+MG_CACHED_COLOR_SURFACE(MGSecondary,
+    MGAdaptive(1.0, 0.66, 0.0, 0.60),
+    [NSColor colorWithWhite:1.0 alpha:0.86],
+    [NSColor colorWithWhite:1.0 alpha:0.86],
+    [NSColor colorWithWhite:1.0 alpha:0.86])
+MG_CACHED_COLOR_SURFACE(MGTertiary,
+    MGAdaptive(1.0, 0.44, 0.0, 0.44),
+    [NSColor colorWithWhite:1.0 alpha:0.68],
+    [NSColor colorWithWhite:1.0 alpha:0.68],
+    [NSColor colorWithWhite:1.0 alpha:0.68])
+MG_CACHED_COLOR_SURFACE(MGSelHover,
+    MGAdaptive(1.0, 0.06, 0.0, 0.045),
+    [NSColor colorWithWhite:1.0 alpha:0.07],
+    [NSColor colorWithWhite:1.0 alpha:0.07],
+    [NSColor colorWithWhite:1.0 alpha:0.07])
+MG_CACHED_COLOR_SURFACE(MGDivider,
+    MGAdaptive(1.0, 0.18, 0.0, 0.10),
+    [NSColor colorWithWhite:1.0 alpha:0.16],
+    [NSColor colorWithWhite:1.0 alpha:0.15],
+    [NSColor colorWithWhite:1.0 alpha:0.16])
 
 #pragma mark - 语义色与字体
 

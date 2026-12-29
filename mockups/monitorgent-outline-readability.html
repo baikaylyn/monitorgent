@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MonitorGent · 透明描边可读性修复方案</title>
+<style>
+  :root {
+    --pg-bg: #0b0c0f;
+    --pg-ink: rgba(255,255,255,.94);
+    --pg-ink2: rgba(255,255,255,.58);
+    --pg-line: rgba(255,255,255,.09);
+    --blue: #0a84ff;
+    --green: #32d74b;
+    --cyan: #64d2ff;
+    --orange: #ff9f0a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  html { color-scheme: dark; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(80% 55% at 80% -5%, rgba(66, 96, 150, .16), transparent 62%),
+      radial-gradient(60% 55% at 0% 35%, rgba(130, 72, 48, .10), transparent 65%),
+      var(--pg-bg);
+    color: var(--pg-ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 24px 24px 46px;
+  }
+  button, input { font: inherit; color: inherit; }
+  .wrap { max-width: 1380px; margin: 0 auto; }
+
+  /* ===== 顶部 ===== */
+  .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 38px; height: 38px; border-radius: 11px;
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12);
+    display: grid; place-items: center;
+  }
+  .brand-mark svg { width: 22px; height: 22px; }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 680; letter-spacing: -.02em; }
+  .brand h1 em {
+    font-style: normal; font-size: 11px; font-weight: 600; color: var(--blue);
+    background: rgba(10,132,255,.14); border: 1px solid rgba(10,132,255,.26);
+    padding: 2px 8px; border-radius: 99px; margin-left: 8px; vertical-align: 2px;
+  }
+  .brand p { margin: 4px 0 0; font-size: 11.5px; color: var(--pg-ink2); line-height: 1.5; }
+  .top-chip {
+    font-size: 11px; color: var(--pg-ink2); border: 1px solid var(--pg-line);
+    background: rgba(255,255,255,.035); border-radius: 99px; padding: 7px 11px; white-space: nowrap;
+  }
+
+  /* ===== 主区域 ===== */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
+  .stage-col { min-width: 0; }
+  .stage {
+    position: relative; height: 760px; border-radius: 24px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.11); isolation: isolate;
+    box-shadow: 0 24px 80px rgba(0,0,0,.42);
+    display: grid; place-items: center;
+  }
+  .scene { position: absolute; inset: 0; z-index: 0; transition: opacity .25s ease; }
+  .scene.hidden { opacity: 0; pointer-events: none; }
+
+  /* 假桌面与窗口：用来检验透明面板压在不同内容上是否可读 */
+  .scene-dark {
+    background:
+      radial-gradient(46% 55% at 72% 24%, rgba(255,180,120,.55), transparent 64%),
+      radial-gradient(36% 42% at 20% 68%, rgba(90,140,255,.38), transparent 66%),
+      linear-gradient(132deg, #171b24 0%, #262334 42%, #3a2a25 100%);
+  }
+  .scene-dark::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,.055) 0 1px, transparent 1px 84px),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.04) 0 1px, transparent 1px 68px);
+  }
+  .scene-light {
+    background:
+      radial-gradient(44% 55% at 24% 22%, rgba(255,236,206,.9), transparent 62%),
+      radial-gradient(50% 48% at 82% 76%, rgba(160,196,255,.8), transparent 66%),
+      linear-gradient(160deg, #f4efe6 0%, #e6e9f2 55%, #f5e9d8 100%);
+  }
+  .scene-warm {
+    background:
+      radial-gradient(44% 54% at 75% 20%, rgba(255,205,140,.85), transparent 62%),
+      radial-gradient(42% 52% at 14% 78%, rgba(130,72,42,.9), transparent 64%),
+      linear-gradient(140deg, #6b4b37 0%, #8b6142 46%, #3e2f27 100%);
+  }
+  .scene-mixed {
+    background:
+      linear-gradient(105deg, rgba(10,12,16,.92) 0 48%, rgba(244,238,228,.96) 52% 100%);
+  }
+  .scene-mixed::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(30% 45% at 76% 26%, rgba(255,180,120,.55), transparent 64%),
+      radial-gradient(30% 40% at 82% 74%, rgba(80,130,240,.35), transparent 66%);
+  }
+
+  .fake-window {
+    position: absolute; left: 5%; top: 44px; width: 54%; height: 620px;
+    border-radius: 12px; padding: 12px 14px; overflow: hidden;
+    font-size: 11px; line-height: 1.65; letter-spacing: .01em;
+  }
+  .scene-dark .fake-window {
+    color: rgba(255,255,255,.86);
+    background: rgba(16,18,24,.66);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 18px 50px rgba(0,0,0,.4);
+  }
+  .fake-window .fw-bar { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; opacity: .7; }
+  .fake-window .fw-bar i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: block; }
+  .fake-window h4 { margin: 0 0 7px; font-size: 12.5px; font-weight: 650; }
+  .fake-window p { margin: 0 0 8px; opacity: .9; }
+  .fake-window .fw-msg {
+    margin: 8px 0; padding: 8px 10px; border-radius: 8px;
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.08);
+  }
+  .scene-light .fake-window {
+    color: rgba(24,26,32,.86);
+    background: rgba(255,255,255,.66);
+    border: 1px solid rgba(0,0,0,.08);
+    box-shadow: 0 16px 46px rgba(40,50,80,.16);
+  }
+  .scene-light .fake-window .fw-msg { background: rgba(0,0,0,.055); border-color: rgba(0,0,0,.06); }
+  .scene-warm .fake-window {
+    color: #fff3e0;
+    background: rgba(26,17,11,.42);
+    border: 1px solid rgba(255,255,255,.16);
+  }
+  .scene-warm .fake-window .fw-msg { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.10); }
+  .scene-mixed .fake-window {
+    left: 2%; width: 42%; color: rgba(255,255,255,.88);
+    background: rgba(12,14,20,.55); border: 1px solid rgba(255,255,255,.12);
+  }
+  .scene-mixed .fake-window .fw-msg { background: rgba(255,255,255,.10); }
+  .fake-dock {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; padding: 7px 10px; border-radius: 14px;
+    background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.18);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .fake-dock i { width: 24px; height: 24px; border-radius: 7px; display: block; }
+  .fake-dock i:nth-child(1) { background: linear-gradient(145deg,#6fb6ff,#2d77e8); }
+  .fake-dock i:nth-child(2) { background: linear-gradient(145deg,#ffd06b,#ee8a35); }
+  .fake-dock i:nth-child(3) { background: linear-gradient(145deg,#7be07a,#2ab85c); }
+  .fake-dock i:nth-child(4) { background: linear-gradient(145deg,#ff8a8a,#e14b5a); }
+  .fake-dock i:nth-child(5) { background: linear-gradient(145deg,#c5a4ff,#7d58de); }
+  .stage-menubar {
+    position: absolute; z-index: 3; top: 0; left: 0; right: 0; height: 27px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 13px; font-size: 10px; color: rgba(255,255,255,.76);
+    background: linear-gradient(180deg, rgba(8,9,12,.55), rgba(8,9,12,.28));
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  .stage-menubar .mb-right { display: flex; gap: 12px; align-items: center; }
+
+  .panel-holder { position: relative; z-index: 2; margin-left: 26%; }
+  .scene-tag {
+    position: absolute; z-index: 3; left: 18px; top: 44px;
+    font-size: 10px; color: rgba(255,255,255,.62); pointer-events: none;
+    text-shadow: 0 1px 4px rgba(0,0,0,.5);
+  }
+  .scene-tag b { display: block; font-size: 11px; color: rgba(255,255,255,.85); margin-bottom: 3px; }
+
+  /* ===== 透明描边面板（变量由方案/滑杆驱动） ===== */
+  .panel {
+    --tint: rgba(6,8,11,.40);
+    --blur: 0px;
+    --sat: 1;
+    --p-border: .28;
+    --card-bg: rgba(255,255,255,.04);
+    --card-border: .14;
+    --track: rgba(255,255,255,.075);
+    --divider: rgba(255,255,255,.16);
+    --ink: rgba(255,255,255,1);
+    --ink2: rgba(255,255,255,.84);
+    --ink3: rgba(255,255,255,.66);
+    --tshadow: 0 1px 2px rgba(0,0,0,.62), 0 0 10px rgba(0,0,0,.42);
+    --stroke: 0px rgba(0,0,0,0);
+    width: 360px;
+    padding: 12px;
+    border-radius: 18px;
+    color: var(--ink);
+    text-shadow: var(--tshadow);
+    -webkit-text-stroke: var(--stroke);
+    background: var(--tint);
+    border: 1px solid rgba(255,255,255,var(--p-border));
+    backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+    box-shadow: 0 18px 46px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .mini .panel { transform-origin: top left; }
+
+  /* 面板内部（贴近原生 1.0.9 概览页） */
+  .mg-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 9px; }
+  .mg-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 660; letter-spacing: .01em; }
+  .mg-logo {
+    width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+    background: linear-gradient(145deg,#59b7ff,#1e7df0); color: #fff; flex: none;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .mg-logo svg { width: 13px; height: 13px; }
+  .mg-head .hw { font-size: 9.5px; color: var(--ink3); font-weight: 500; white-space: nowrap; }
+  .mg-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 99px; background: var(--track); margin-bottom: 7px; }
+  .mg-tabs span {
+    flex: 1; text-align: center; padding: 4px 0; font-size: 10px; border-radius: 99px;
+    color: var(--ink2); font-weight: 550; white-space: nowrap;
+  }
+  .mg-tabs span.on { background: var(--blue); color: #fff; font-weight: 650; text-shadow: none; }
+  .mg-subtabs { display: flex; gap: 3px; margin-bottom: 10px; }
+  .mg-subtabs span {
+    flex: 1; text-align: center; padding: 4px 0; font-size: 10px; border-radius: 9px;
+    background: var(--track); color: var(--ink2); border: 1px solid rgba(255,255,255,.06);
+  }
+  .mg-card {
+    border: 1px solid rgba(255,255,255,var(--card-border));
+    background: var(--card-bg);
+    border-radius: 18px;
+    padding: 12px 14px 13px;
+    margin-bottom: 10px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.07);
+  }
+  .mg-card:last-of-type { margin-bottom: 8px; }
+  .mg-cardhead {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px; font-size: 10.5px; font-weight: 600; color: var(--ink2);
+  }
+  .mg-cardhead .status { color: var(--green); font-weight: 650; font-size: 10px; display: inline-flex; align-items: center; gap: 4px; }
+  .mg-cardhead .status::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--green); }
+  .mg-cardhead .dim { color: var(--ink3); font-weight: 500; font-size: 9.5px; }
+  .mg-hero-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+  .mg-bignum { font-size: 35px; line-height: 1; font-weight: 680; letter-spacing: -1.2px; font-variant-numeric: tabular-nums; }
+  .mg-bignum span { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ink2); margin-left: 4px; }
+  .mg-hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-bottom: 3px; }
+  .mg-chip {
+    font-size: 9.5px; color: var(--ink2); background: var(--track);
+    border: 1px solid rgba(255,255,255,var(--card-border)); border-radius: 99px; padding: 2px 7px;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .mg-chip .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--cyan); }
+  .mg-bar { height: 6px; border-radius: 99px; background: var(--track); overflow: hidden; margin: 10px 0 11px; }
+  .mg-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), #7a7cff); }
+  .mg-split { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .mg-split > div {
+    background: var(--track); border: 1px solid rgba(255,255,255,var(--card-border));
+    border-radius: 10px; padding: 7px 8px 6px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .mg-split b { font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .mg-split span { font-size: 9px; color: var(--ink3); }
+  .mg-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 10px; }
+  .mg-duo .mg-card { margin-bottom: 0; padding: 11px 12px 11px; border-radius: 16px; }
+  .mg-mini-title { font-size: 10px; color: var(--ink2); margin-bottom: 7px; font-weight: 600; }
+  .mg-mini-num { font-size: 22px; font-weight: 680; letter-spacing: -.6px; font-variant-numeric: tabular-nums; }
+  .mg-mini-num span { font-size: 11px; color: var(--ink2); font-weight: 600; margin-left: 2px; }
+  .mg-kv {
+    display: flex; justify-content: space-between; gap: 8px; padding: 4px 0;
+    font-size: 10.5px; color: var(--ink2); border-top: 1px dashed var(--divider);
+  }
+  .mg-kv:first-of-type { border-top: 0; }
+  .mg-kv b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mg-foot { display: flex; justify-content: space-between; padding: 2px 3px 1px; font-size: 9px; color: var(--ink3); }
+
+  /* ===== 右侧控制面板 ===== */
+  .side {
+    border-radius: 20px; border: 1px solid var(--pg-line);
+    background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.028));
+    padding: 14px 13px; display: flex; flex-direction: column; gap: 10px;
+    max-height: 760px; overflow: auto;
+  }
+  .side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+  .side-head b { font-size: 12.5px; font-weight: 650; }
+  .side-head span { font-size: 10px; color: var(--pg-ink2); }
+  .side-label { font-size: 10px; color: var(--pg-ink2); letter-spacing: .08em; margin: 2px 2px 0; }
+  .bg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .bg-btn {
+    appearance: none; border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.035);
+    border-radius: 10px; padding: 7px 9px; font-size: 11px; text-align: left; cursor: pointer;
+  }
+  .bg-btn.on { border-color: rgba(10,132,255,.55); background: rgba(10,132,255,.16); color: #fff; }
+  .preset {
+    appearance: none; width: 100%; text-align: left; cursor: pointer;
+    border: 1px solid transparent; border-radius: 13px; padding: 8px 9px;
+    background: transparent; display: flex; align-items: flex-start; gap: 9px;
+  }
+  .preset:hover { background: rgba(255,255,255,.055); }
+  .preset.on { background: rgba(255,255,255,.085); border-color: rgba(255,255,255,.15); }
+  .p-swatch {
+    width: 42px; height: 46px; flex: none; border-radius: 10px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.14); position: relative;
+    background:
+      radial-gradient(60% 60% at 78% 20%, #ffc184, transparent 70%),
+      radial-gradient(60% 65% at 12% 82%, #456eac, transparent 70%),
+      linear-gradient(140deg,#2a2d38,#6f523c);
+  }
+  .p-swatch::after {
+    content: ""; position: absolute; inset: 5px; border-radius: 7px;
+    border: 1px solid rgba(255,255,255,.55);
+    background: var(--sw-bg, rgba(0,0,0,.4));
+    backdrop-filter: blur(var(--sw-blur, 0px)); -webkit-backdrop-filter: blur(var(--sw-blur, 0px));
+  }
+  .preset-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .preset-text b { font-size: 12px; font-weight: 650; }
+  .preset-text small { font-size: 9.5px; line-height: 1.45; color: var(--pg-ink2); }
+  .preset .tick {
+    margin-left: auto; width: 16px; height: 16px; flex: none; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.16); display: grid; place-items: center;
+    font-size: 9px; color: transparent;
+  }
+  .preset.on .tick { background: var(--blue); border-color: transparent; color: #fff; }
+  .sliders { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 0; }
+  .slider-row { display: flex; flex-direction: column; gap: 5px; }
+  .slider-row label { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--pg-ink2); }
+  .slider-row label b { color: var(--pg-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] {
+    -webkit-appearance: none; width: 100%; height: 4px; border-radius: 99px;
+    background: rgba(255,255,255,.16); outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); cursor: pointer;
+  }
+  .note {
+    border-top: 1px solid var(--pg-line); padding-top: 10px;
+    font-size: 10px; line-height: 1.6; color: var(--pg-ink2);
+  }
+  .note b { color: rgba(255,255,255,.86); font-weight: 620; }
+
+  /* ===== 下方四方案并排对比 ===== */
+  .compare { margin-top: 22px; }
+  .compare-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .compare-head h2 { margin: 0; font-size: 14px; font-weight: 650; }
+  .compare-head span { font-size: 11px; color: var(--pg-ink2); }
+  .cmp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .cmp-card {
+    border-radius: 18px; border: 1px solid var(--pg-line); overflow: hidden;
+    background: #14161c;
+  }
+  .cmp-stage {
+    position: relative; height: 390px; overflow: hidden; padding: 16px 0 0;
+    display: flex; justify-content: center;
+    background:
+      linear-gradient(102deg, rgba(10,12,16,.92) 0 43%, rgba(244,238,228,.96) 47% 100%);
+  }
+  .cmp-stage::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(26% 38% at 80% 22%, rgba(255,180,120,.55), transparent 66%),
+      radial-gradient(24% 30% at 10% 80%, rgba(70,120,230,.34), transparent 68%);
+  }
+  .cmp-stage .mini { position: relative; z-index: 1; transform: scale(.78); margin-top: 4px; }
+  .cmp-info { padding: 10px 12px 12px; border-top: 1px solid var(--pg-line); }
+  .cmp-info b { display: block; font-size: 12px; font-weight: 650; margin-bottom: 3px; }
+  .cmp-info p { margin: 0; font-size: 10.5px; line-height: 1.55; color: var(--pg-ink2); }
+  .cmp-info .tag {
+    display: inline-block; margin-top: 6px; font-size: 9.5px; padding: 2px 7px; border-radius: 99px;
+    color: rgba(255,255,255,.72); border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+  }
+
+  @media (max-width: 1080px) {
+    .layout { grid-template-columns: 1fr; }
+    .side { max-height: none; }
+    .panel-holder { margin-left: 0; }
+    .cmp-grid { grid-template-columns: repeat(2, 1fr); }
+    .fake-window { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="13" rx="2.5" stroke="rgba(255,255,255,.82)" stroke-width="1.6"/><path d="M8 20h8M12 17v3" stroke="rgba(255,255,255,.82)" stroke-width="1.6" stroke-linecap="round"/><path d="M7 12.5l2.6-2.7 2.2 1.9 4-4.2" stroke="#64d2ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div>
+        <h1>透明描边 · 可读性修复<em>MonitorGent</em></h1>
+        <p>不改「壁纸能透出来」这个方向，只解决复杂背景上看不清字的问题。点右侧方案或拖动滑杆，看同一套面板压在不同桌面内容上的效果。</p>
+      </div>
+    </div>
+    <div class="top-chip">360 px 面板 · 真实风格复刻</div>
+  </div>
+
+  <div class="layout">
+    <div class="stage-col">
+      <div class="stage" id="stage">
+        <div class="scene scene-dark" id="scene"></div>
+        <div class="fake-window">
+          <div class="fw-bar"><i></i><i></i><i></i></div>
+          <h4>工作窗口 · 正在生成报告</h4>
+          <p>桌面图标、聊天记录、代码和照片都会从透明面板下方直接穿过，所以零底色时必须给内容加一层极薄的托底，或者把文字本身的对比拉起来。</p>
+          <div class="fw-msg">深色窗口里白字还能勉强读；切到白色文档或明亮壁纸时，纯透明描边版几乎整面都在和背景抢字。</div>
+          <p>修复方向不是把面板做回不透明，而是用很轻的墨色 / 轻雾 / 卡片托底，把内容区从背景里「拎」出来。</p>
+          <p>左边滑杆可以实时对比底色、模糊与卡片托底强度的差别。</p>
+          <div class="fw-msg">建议最终按方案 A 或 B 落地，再提供「通透度」滑杆让用户自己取舍。</div>
+          <p>右上角仍是 1 px 描边与圆角 18 px 的轮廓语言，不会回到厚重的毛玻璃。</p>
+        </div>
+        <div class="fake-dock"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="stage-menubar">
+          <span>MonitorGent</span>
+          <span class="mb-right"><span>21.4 W</span><span>CPU 31.3°</span><span>72%</span><span>12月29日 周二 14:20</span></span>
+        </div>
+        <div class="scene-tag"><b id="sceneName">深色工作窗口</b>模拟真实桌面内容</div>
+        <div class="panel-holder" id="mainHolder"></div>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="side-head"><b>方案与参数</b><span id="activeName">A · 轻墨托底</span></div>
+
+      <div class="side-label">背景场景</div>
+      <div class="bg-grid" id="bgGrid"></div>
+
+      <div class="side-label">修复方案</div>
+      <div id="presetList"></div>
+
+      <div class="side-label">自定义微调（选方案后可继续拖）</div>
+      <div class="sliders">
+        <div class="slider-row">
+          <label>面板底色 <b id="vTint">40%</b></label>
+          <input type="range" id="sTint" min="0" max="70" value="40">
+        </div>
+        <div class="slider-row">
+          <label>背景模糊 <b id="vBlur">0 px</b></label>
+          <input type="range" id="sBlur" min="0" max="24" value="0">
+        </div>
+        <div class="slider-row">
+          <label>卡片托底 <b id="vCard">4%</b></label>
+          <input type="range" id="sCard" min="0" max="70" value="4">
+        </div>
+        <div class="slider-row">
+          <label>外描边 <b id="vBorder">28%</b></label>
+          <input type="range" id="sBorder" min="8" max="60" value="28">
+        </div>
+        <div class="slider-row">
+          <label>文字阴影 <b id="vShadow">60%</b></label>
+          <input type="range" id="sShadow" min="0" max="100" value="60">
+        </div>
+      </div>
+
+      <div class="note">
+        <b>A 轻墨托底</b>：面板整体压一层约 40% 的深墨，壁纸仍清楚可见，文字立刻稳住，原生只需铺半透明底色，成本最低。<br><br>
+        <b>B 卡片托底</b>：面板空隙仍 100% 透明，只给每张卡片铺 58% 深底，保留「描边透明」的观感。<br><br>
+        <b>C 轻雾玻璃</b>：约 22% 深底 + 16 px 背景模糊，最接近玻璃质感，原生可用 NSVisualEffectView 实现。<br><br>
+        <b>D 零底色增强</b>：完全不加底色，只加强文字阴影、字重和卡片/外框描边，最透，但浅色壁纸上仍有读不清的风险。
+      </div>
+    </aside>
+  </div>
+
+  <section class="compare">
+    <div class="compare-head">
+      <h2>四套方案并排对比</h2>
+      <span>同一背景：左半边深色窗口，右半边亮色文档</span>
+    </div>
+    <div class="cmp-grid" id="cmpGrid"></div>
+  </section>
+</div>
+
+<!-- 面板模板 -->
+<template id="panelTpl">
+  <div class="panel">
+    <div class="mg-head">
+      <div class="mg-title">
+        <span class="mg-logo"><svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="4" stroke="#fff" stroke-width="2"/><path d="M8 14l2.6-2.8 2.2 2 3.6-4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        MonitorGent
+      </div>
+      <span class="hw">Apple M4 · 16 GB</span>
+    </div>
+    <div class="mg-tabs"><span class="on">概览</span><span>内存</span><span>电池</span><span>I/O</span><span>传感器</span><span>历史</span><span>风扇</span></div>
+    <div class="mg-subtabs"><span>电路</span><span>接口</span></div>
+
+    <div class="mg-card">
+      <div class="mg-cardhead"><span>整机功率</span><span class="dim">适配器 20.0 V · 2.26 A</span></div>
+      <div class="mg-hero-row">
+        <div class="mg-bignum">45.2<span>W</span></div>
+        <div class="mg-hero-side">
+          <span class="mg-chip"><i class="dot"></i>适配器供电</span>
+          <span class="mg-chip">电池 72%</span>
+        </div>
+      </div>
+      <div class="mg-bar"><i style="width:64%"></i></div>
+      <div class="mg-split">
+        <div><b>18.6 W</b><span>CPU</span></div>
+        <div><b>4.9 W</b><span>GPU</span></div>
+        <div><b>3.4 W</b><span>ANE</span></div>
+      </div>
+    </div>
+
+    <div class="mg-card">
+      <div class="mg-cardhead"><span>温度</span><span class="status">CPU 负载 34%</span></div>
+      <div class="mg-split">
+        <div><b>58.3°</b><span>CPU-P</span></div>
+        <div><b>55.1°</b><span>CPU-E</span></div>
+        <div><b>48.6°</b><span>内存</span></div>
+      </div>
+    </div>
+
+    <div class="mg-duo">
+      <div class="mg-card">
+        <div class="mg-mini-title">CPU · 5.14 GHz</div>
+        <div class="mg-mini-num">24%<span>用户</span></div>
+        <div class="mg-bar" style="margin: 8px 0 0"><i style="width:42%"></i></div>
+      </div>
+      <div class="mg-card">
+        <div class="mg-mini-title">电池</div>
+        <div class="mg-mini-num">72%<span>· 12.66 V</span></div>
+        <div class="mg-bar" style="margin: 8px 0 0"><i style="width:72%; background:linear-gradient(90deg,#32d74b,#8ee86a)"></i></div>
+      </div>
+    </div>
+
+    <div class="mg-card">
+      <div class="mg-cardhead"><span>内存</span><span class="dim">16 GB 统一内存</span></div>
+      <div class="mg-kv"><span>已用</span><b>11.6 GB</b></div>
+      <div class="mg-kv"><span>已缓存</span><b>3.4 GB</b></div>
+      <div class="mg-kv"><span>压力</span><b>正常 22%</b></div>
+    </div>
+
+    <div class="mg-foot"><span>刷新 1.0s</span><span>vdev · 右键更多</span></div>
+  </div>
+</template>
+
+<script>
+/* ===== 方案预设 ===== */
+const PRESETS = [
+  {
+    id: 'a', name: 'A · 轻墨托底',
+    desc: '面板整体加一层约 40% 深墨，壁纸仍然透出来，但白字不再和背景打架。',
+    short: '40% 深墨 + 细边，原生成本最低',
+    swBg: 'rgba(4,6,9,.58)', swBlur: '0px',
+    tint: 40, blur: 0, card: 4, border: 28, shadow: 60,
+    cardColor: '255,255,255', sat: 1
+  },
+  {
+    id: 'b', name: 'B · 卡片托底',
+    desc: '面板空隙完全透明，只给每张卡片铺 58% 深底；保留全透明的边框感，内容区有独立托底。',
+    short: '面板透明，仅卡片托底 58%',
+    swBg: 'rgba(4,6,9,.76)', swBlur: '0px',
+    tint: 0, blur: 0, card: 58, border: 26, shadow: 58,
+    cardColor: '6,8,12', sat: 1
+  },
+  {
+    id: 'c', name: 'C · 轻雾玻璃',
+    desc: '约 22% 深底 + 16 px 背景模糊，仍能透出壁纸色块，但背景被柔化，文字读起来最轻松。',
+    short: '22% 深底 + 16 px 模糊',
+    swBg: 'rgba(4,6,9,.34)', swBlur: '8px',
+    tint: 22, blur: 16, card: 5, border: 28, shadow: 52,
+    cardColor: '255,255,255', sat: 1.18
+  },
+  {
+    id: 'd', name: 'D · 零底色增强',
+    desc: '完全不加底色，只加强文字阴影、卡片描边与字重；最通透，但压在浅色文档上仍有看不清的风险。',
+    short: '零底色，文字/描边加强',
+    swBg: 'rgba(255,255,255,.04)', swBlur: '0px',
+    tint: 0, blur: 0, card: 0, border: 36, shadow: 93,
+    cardColor: '255,255,255', sat: 1
+  }
+];
+
+const BGS = [
+  { id: 'dark', name: '深色工作窗口', cls: 'scene-dark' },
+  { id: 'light', name: '亮色文档', cls: 'scene-light' },
+  { id: 'warm', name: '暖色壁纸', cls: 'scene-warm' },
+  { id: 'mixed', name: '深浅分屏', cls: 'scene-mixed' }
+];
+
+const PRESET_DEFAULTS = PRESETS.map(p => Object.assign({}, p));
+
+let curPreset = 'a';
+let curBg = 'dark';
+
+const tpl = document.getElementById('panelTpl');
+const mainHolder = document.getElementById('mainHolder');
+const stage = document.getElementById('stage');
+const sceneEl = document.getElementById('scene');
+const cmpGrid = document.getElementById('cmpGrid');
+const presetList = document.getElementById('presetList');
+const bgGrid = document.getElementById('bgGrid');
+const activeName = document.getElementById('activeName');
+const sceneName = document.getElementById('sceneName');
+
+function clonePanel() {
+  return tpl.content.firstElementChild.cloneNode(true);
+}
+
+function applyVars(el, p, overrides) {
+  const v = Object.assign({}, p, overrides || {});
+  const [r, g, b] = v.cardColor.split(',');
+  const alpha = (v.card / 100).toFixed(2);
+  const border = (v.border / 100).toFixed(2);
+  const cardBorder = Math.min(.42, Math.max(.04, (v.border / 100) * .5)).toFixed(2);
+  const trackA = Math.max(.045, Math.min(.22, v.card / 100 * .5 + .045)).toFixed(2);
+  const divA = Math.max(.10, Math.min(.28, (v.border / 100) * .55)).toFixed(2);
+  const sh = (v.shadow / 100) * .85;
+  const sh2 = (v.shadow / 100) * .55;
+  const ink2 = v.tint >= 28 || v.card >= 35 ? .86 : .80;
+  const ink3 = v.tint >= 28 || v.card >= 35 ? .68 : .58;
+  el.style.setProperty('--tint', `rgba(6,8,11,${(v.tint / 100).toFixed(2)})`);
+  el.style.setProperty('--blur', `${v.blur}px`);
+  el.style.setProperty('--sat', v.sat);
+  el.style.setProperty('--p-border', border);
+  el.style.setProperty('--card-bg', `rgba(${r},${g},${b},${alpha})`);
+  el.style.setProperty('--card-border', cardBorder);
+  el.style.setProperty('--track', `rgba(255,255,255,${trackA})`);
+  el.style.setProperty('--divider', `rgba(255,255,255,${divA})`);
+  el.style.setProperty('--ink2', `rgba(255,255,255,${ink2})`);
+  el.style.setProperty('--ink3', `rgba(255,255,255,${ink3})`);
+  const strong = v.shadow >= 88;
+  el.style.setProperty('--tshadow',
+    strong
+      ? `0 1px 0 rgba(0,0,0,.95), 0 -1px 0 rgba(0,0,0,.55), 1px 0 0 rgba(0,0,0,.6), -1px 0 0 rgba(0,0,0,.6), 0 0 14px rgba(0,0,0,.78)`
+      : `0 1px 2px rgba(0,0,0,${sh.toFixed(2)}), 0 0 10px rgba(0,0,0,${sh2.toFixed(2)})`);
+  el.style.setProperty('--stroke', strong ? '.18px rgba(0,0,0,.55)' : '0px rgba(0,0,0,0)');
+}
+
+function currentPreset() {
+  return PRESETS.find(p => p.id === curPreset);
+}
+
+/* 主面板 */
+const mainPanel = clonePanel();
+mainHolder.appendChild(mainPanel);
+
+function renderMain() {
+  const p = currentPreset();
+  applyVars(mainPanel, p);
+  activeName.textContent = p.name;
+  updateSlidersFromPreset(p);
+}
+
+function renderPresets() {
+  presetList.innerHTML = '';
+  PRESETS.forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'preset' + (p.id === curPreset ? ' on' : '');
+    b.dataset.id = p.id;
+    b.innerHTML = `
+      <span class="p-swatch" style="--sw-bg:${p.swBg};--sw-blur:${p.swBlur}"></span>
+      <span class="preset-text"><b>${p.name}</b><small>${p.desc}</small></span>
+      <span class="tick">✓</span>`;
+    b.addEventListener('click', () => {
+      const def = PRESET_DEFAULTS.find(x => x.id === p.id);
+      Object.assign(p, def);
+      curPreset = p.id;
+      renderPresets();
+      renderMain();
+    });
+    presetList.appendChild(b);
+  });
+}
+
+function renderBgs() {
+  bgGrid.innerHTML = '';
+  BGS.forEach(bg => {
+    const b = document.createElement('button');
+    b.className = 'bg-btn' + (bg.id === curBg ? ' on' : '');
+    b.textContent = bg.name;
+    b.addEventListener('click', () => {
+      curBg = bg.id;
+      sceneEl.className = 'scene ' + bg.cls;
+      sceneName.textContent = bg.name;
+      renderBgs();
+    });
+    bgGrid.appendChild(b);
+  });
+}
+
+/* 对比卡片 */
+function renderCompare() {
+  cmpGrid.innerHTML = '';
+  PRESETS.forEach(p => {
+    const card = document.createElement('div');
+    card.className = 'cmp-card';
+    const stageEl = document.createElement('div');
+    stageEl.className = 'cmp-stage';
+    const mini = document.createElement('div');
+    mini.className = 'mini';
+    const panel = clonePanel();
+    applyVars(panel, p);
+    mini.appendChild(panel);
+    stageEl.appendChild(mini);
+    card.appendChild(stageEl);
+    const info = document.createElement('div');
+    info.className = 'cmp-info';
+    info.innerHTML = `<b>${p.name}</b><p>${p.desc}</p><span class="tag">${p.short}</span>`;
+    card.appendChild(info);
+    cmpGrid.appendChild(card);
+  });
+}
+
+/* 滑杆：在所选方案基础上实时微调 */
+const sliders = {
+  tint: { el: document.getElementById('sTint'), out: document.getElementById('vTint'), fmt: v => v + '%' },
+  blur: { el: document.getElementById('sBlur'), out: document.getElementById('vBlur'), fmt: v => v + ' px' },
+  card: { el: document.getElementById('sCard'), out: document.getElementById('vCard'), fmt: v => v + '%' },
+  border: { el: document.getElementById('sBorder'), out: document.getElementById('vBorder'), fmt: v => v + '%' },
+  shadow: { el: document.getElementById('sShadow'), out: document.getElementById('vShadow'), fmt: v => v + '%' }
+};
+
+function updateSlidersFromPreset(p) {
+  Object.keys(sliders).forEach(k => {
+    sliders[k].el.value = p[k];
+    sliders[k].out.textContent = sliders[k].fmt(p[k]);
+  });
+}
+
+Object.keys(sliders).forEach(k => {
+  sliders[k].el.addEventListener('input', () => {
+    const p = currentPreset();
+    p[k] = Number(sliders[k].el.value);
+    sliders[k].out.textContent = sliders[k].fmt(p[k]);
+    if (k === 'card' && p.id === 'b') p.cardColor = '6,8,12';
+    applyVars(mainPanel, p);
+  });
+});
+
+renderPresets();
+renderBgs();
+renderMain();
+renderCompare();
+</script>
+</body>
+</html>

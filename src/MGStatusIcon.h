@@ -86,6 +86,18 @@ NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, N
                                            NSColor * _Nullable iconColor,
                                            NSColor * _Nullable textColor);
 
+/// 固定列宽版：每列按 ringSlotText / extras 里的 slot 预留宽度，数字从两位数变三位数或单位变化时
+/// 整张状态栏图不会跟着伸缩。extras 字典可额外带 `slot`（NSString）指定该列的最宽占位文字；
+/// 未带 slot 的项仍按实际文字宽度。
+NSImage *MGStatusCompositeImageMultiColorsSlots(double ringFrac, int pressureLevel,
+                                                NSString * _Nullable ringText,
+                                                NSString * _Nullable ringSlotText,
+                                                NSArray<NSDictionary *> *extras,
+                                                CGFloat ringSize, CGFloat scale, BOOL dark,
+                                                int badge, MGGaugeStyle gaugeStyle,
+                                                NSColor * _Nullable iconColor,
+                                                NSColor * _Nullable textColor);
+
 /// 温度计低/中/高对照图（自检用）
 NSImage *MGTempIconSheet(CGFloat cellH);
 

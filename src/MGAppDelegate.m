@@ -1332,7 +1332,7 @@ static const CGFloat kMGStatusIconSize = 16;
                 if (e2.count && (isnan(t) || e2.avg > t)) t = e2.avg;
                 NSString *txt = isnan(t) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", t];
                 [extras addObject:@{ @"kind": @1, @"text": txt, @"temp": @(t), @"battery": @NO,
-                                     @"name": @"CPU 温度", @"value": txt }];
+                                     @"slot": @"188.8°C", @"name": @"CPU 温度", @"value": txt }];
                 break;
             }
             case MGStatusExtraBatteryTemp: {
@@ -1341,34 +1341,34 @@ static const CGFloat kMGStatusIconSize = 16;
                 if (isnan(t) && s.tempStats.group[3].count) t = s.tempStats.group[3].avg;
                 NSString *txt = isnan(t) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", t];
                 [extras addObject:@{ @"kind": @1, @"text": txt, @"temp": @(t), @"battery": @YES,
-                                     @"name": @"电池温度", @"value": txt }];
+                                     @"slot": @"188.8°C", @"name": @"电池温度", @"value": txt }];
                 break;
             }
             case MGStatusExtraGPUTemp: {
                 double t = s.tempStats.group[2].count ? s.tempStats.group[2].avg : s.temps.gpu;
                 NSString *txt = isnan(t) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", t];
                 [extras addObject:@{ @"kind": @1, @"text": txt, @"temp": @(t), @"battery": @NO,
-                                     @"name": @"GPU 温度", @"value": txt }];
+                                     @"slot": @"188.8°C", @"name": @"GPU 温度", @"value": txt }];
                 break;
             }
             case MGStatusExtraMemoryTemp: {
                 double t = s.tempStats.group[5].count ? s.tempStats.group[5].avg : s.temps.memoryIO;
                 NSString *txt = isnan(t) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", t];
                 [extras addObject:@{ @"kind": @1, @"text": txt, @"temp": @(t), @"battery": @NO,
-                                     @"name": @"内存温度", @"value": txt }];
+                                     @"slot": @"188.8°C", @"name": @"内存温度", @"value": txt }];
                 break;
             }
             case MGStatusExtraSSDTemp: {
                 double t = s.tempStats.group[4].count ? s.tempStats.group[4].avg : s.temps.ssd;
                 NSString *txt = isnan(t) ? @"—°C" : [NSString stringWithFormat:@"%.1f°C", t];
                 [extras addObject:@{ @"kind": @1, @"text": txt, @"temp": @(t), @"battery": @NO,
-                                     @"name": @"SSD 温度", @"value": txt }];
+                                     @"slot": @"188.8°C", @"name": @"SSD 温度", @"value": txt }];
                 break;
             }
             case MGStatusExtraPower: {
                 NSString *txt = isnan(s.power.wallW) ? @"—W"
                               : [NSString stringWithFormat:@"%.1fW", s.power.wallW];
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"整机功率", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"188.8W", @"name": @"整机功率", @"value": txt }];
                 break;
             }
             case MGStatusExtraFanRPM: {
@@ -1377,24 +1377,24 @@ static const CGFloat kMGStatusIconSize = 16;
                 if (isnan(r)) txt = @"—rpm";
                 else if (r >= 1000) txt = [NSString stringWithFormat:@"%.1fk", r / 1000.0];
                 else txt = [NSString stringWithFormat:@"%.0f", r];
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"风扇转速", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"—rpm", @"name": @"风扇转速", @"value": txt }];
                 break;
             }
             case MGStatusExtraMemoryUsed: {
                 double pct = s.memory.total ? (double)s.memory.used / (double)s.memory.total * 100.0 : 0;
                 NSString *txt = [NSString stringWithFormat:@"%.0f%%", pct];
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"内存占用", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"100%", @"name": @"内存占用", @"value": txt }];
                 break;
             }
             case MGStatusExtraMemoryPressure: {
                 double pct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct * 100.0;
                 NSString *txt = [NSString stringWithFormat:@"%.0f%%", pct];
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"内存压力", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"100%", @"name": @"内存压力", @"value": txt }];
                 break;
             }
             case MGStatusExtraLoad: {
                 NSString *txt = isnan(s.load1) ? @"—" : [NSString stringWithFormat:@"%.2f", s.load1];
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"系统负载", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"188.88", @"name": @"系统负载", @"value": txt }];
                 break;
             }
             case MGStatusExtraNet: {
@@ -1408,14 +1408,18 @@ static const CGFloat kMGStatusIconSize = 16;
                     NSString *arrow = up ? @"↑" : @"↓";
                     if (v >= 1024.0 * 1024.0 * 1024.0)
                         txt = [NSString stringWithFormat:@"%@%.1fG", arrow, v / (1024.0 * 1024.0 * 1024.0)];
-                    else if (v >= 1024.0 * 1024.0)
-                        txt = [NSString stringWithFormat:@"%@%.1fM", arrow, v / (1024.0 * 1024.0)];
+                    else if (v >= 1024.0 * 1024.0) {
+                        double mb = v / (1024.0 * 1024.0);
+                        // 100M 以上取整，保证 4 位以内，固定槽宽不会被极端读数撑破
+                        txt = mb >= 100.0 ? [NSString stringWithFormat:@"%@%.0fM", arrow, mb]
+                                          : [NSString stringWithFormat:@"%@%.1fM", arrow, mb];
+                    }
                     else if (v >= 1024.0)
                         txt = [NSString stringWithFormat:@"%@%.0fK", arrow, v / 1024.0];
                     else
                         txt = [NSString stringWithFormat:@"%@%.0fB", arrow, v];
                 }
-                [extras addObject:@{ @"kind": @0, @"text": txt, @"name": @"网络速率", @"value": txt }];
+                [extras addObject:@{ @"kind": @0, @"text": txt, @"slot": @"↑888.8M", @"name": @"网络速率", @"value": txt }];
                 break;
             }
             default: break;
@@ -1434,39 +1438,48 @@ static const CGFloat kMGStatusIconSize = 16;
     BOOL menuDark = [appMatch isEqualToString:NSAppearanceNameDarkAqua];
 
     // 第一段数字：跟胶囊液柱同义（压力% / 占用% / 功率 / 温度）
+    // ringSlotText 给每一档预留最宽占位，避免数字两位/三位变化时整块菜单栏伸缩。
     NSString *ringText = @"";
+    NSString *ringSlotText = @"";
     switch (_mode) {
         case MGStatusModePower:
             ringText = isnan(s.power.wallW) ? @"—W"
                      : [NSString stringWithFormat:@"%.1fW", s.power.wallW];
+            ringSlotText = @"888.8W";
             break;
         case MGStatusModeTemp: {
             MGTempStat p = s.tempStats.group[0], e = s.tempStats.group[1];
             double t = p.count ? p.avg : s.temps.cpuP;
             if (e.count && (isnan(t) || e.avg > t)) t = e.avg;
             ringText = isnan(t) ? @"—°" : [NSString stringWithFormat:@"%.0f°", t];
+            ringSlotText = @"188°";
             break;
         }
         case MGStatusModeMemoryUsed: {
             double pct = s.memory.total ? (double)s.memory.used / (double)s.memory.total * 100.0 : 0;
             ringText = [NSString stringWithFormat:@"%.0f%%", pct];
+            ringSlotText = @"100%";
             break;
         }
         case MGStatusModeMemoryPressure: {
             double pct = isnan(s.memory.pressurePct) ? 0 : s.memory.pressurePct * 100.0;
             ringText = [NSString stringWithFormat:@"%.0f%%", pct];
+            ringSlotText = @"100%";
             break;
         }
         case MGStatusModeIconOnly:
             ringText = @"";
+            ringSlotText = @"";
             break;
         case MGStatusModeSystemCharge:
             ringText = s.battery.percent < 0 ? @"—"
                      : [NSString stringWithFormat:@"%d%%", s.battery.percent];
+            ringSlotText = @"100%";
             break;
         case MGStatusModeHardwareCharge:
             ringText = isnan(s.battery.hardwarePercent) ? @"—"
                      : [NSString stringWithFormat:@"%.0f%%", s.battery.hardwarePercent];
+            ringSlotText = @"100%";
             break;
         case MGStatusModeFanRPM: {
             double r = s.fans.count > 0 ? s.fans.fan[0].actualRPM : NAN;
@@ -1477,6 +1490,7 @@ static const CGFloat kMGStatusIconSize = 16;
             } else {
                 ringText = [NSString stringWithFormat:@"%.0f", r];
             }
+            ringSlotText = @"—rpm";
             break;
         }
     }
@@ -1484,10 +1498,10 @@ static const CGFloat kMGStatusIconSize = 16;
     // 胶囊 + 主读数 + 多个副读数（温度计/纯文字混排）—— 全部画进一张图
     NSColor *customIconColor = _iconColorCustom ? _iconColor : nil;
     NSColor *customTextColor = _textColorCustom ? _textColor : nil;
-    NSImage *img = MGStatusCompositeImageMultiColors(ringFrac, level, ringText, extras,
-                                                     kMGStatusIconSize, scale, menuDark,
-                                                     [self statusBadge], _iconStyle,
-                                                     customIconColor, customTextColor);
+    NSImage *img = MGStatusCompositeImageMultiColorsSlots(ringFrac, level, ringText, ringSlotText,
+                                                          extras, kMGStatusIconSize, scale, menuDark,
+                                                          [self statusBadge], _iconStyle,
+                                                          customIconColor, customTextColor);
     NSMutableArray *desc = [NSMutableArray array];
     [desc addObject:[NSString stringWithFormat:@"内存压力 %@",
                      level >= 4 ? @"危急" : (level >= 2 ? @"偏紧" : @"正常")]];

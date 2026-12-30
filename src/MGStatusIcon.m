@@ -391,6 +391,17 @@ NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, N
                                            CGFloat ringSize, CGFloat scale, BOOL dark,
                                            int badge, MGGaugeStyle gaugeStyle,
                                            NSColor *iconColor, NSColor *textColor) {
+    return MGStatusCompositeImageMultiColorsSlots(ringFrac, pressureLevel, ringText, nil, extras,
+                                                  ringSize, scale, dark, badge, gaugeStyle,
+                                                  iconColor, textColor);
+}
+
+NSImage *MGStatusCompositeImageMultiColorsSlots(double ringFrac, int pressureLevel, NSString *ringText,
+                                                NSString *ringSlotText,
+                                                NSArray<NSDictionary *> *extras,
+                                                CGFloat ringSize, CGFloat scale, BOOL dark,
+                                                int badge, MGGaugeStyle gaugeStyle,
+                                                NSColor *iconColor, NSColor *textColor) {
     // 菜单栏排布：压力标记 主读数 ｜ 副读数1 ｜ 副读数2 ｜ …（温度计或纯文字）
     // 文字也画进位图里，是为了能精确控制"图标-数字-分隔线"的节奏；
     // NSStatusItem 只有一个 image + 一个 attributedTitle，做不到图标夹在文字中间。
@@ -407,6 +418,8 @@ NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, N
     CGFloat h = ringSize;
     CGFloat iconW = MGGaugeIconWidth(gaugeStyle, ringSize);
     CGFloat ringTextW = MGStatusTextWidth(ringText, font);
+    CGFloat ringSlotW = MGStatusTextWidth(ringSlotText, font);
+    if (ringSlotW > ringTextW) ringTextW = ringSlotW;   // 主读数按档位固定列宽
 
     // 预计算每个附加项的宽度
     NSUInteger n = extras.count;
@@ -417,6 +430,11 @@ NSImage *MGStatusCompositeImageMultiColors(double ringFrac, int pressureLevel, N
         BOOL thermo = [it[@"kind"] integerValue] == 1;
         NSString *txt = it[@"text"] ?: @"";
         itemTextW[i] = MGStatusTextWidth(txt, font);
+        NSString *slot = it[@"slot"];
+        if (slot.length) {
+            CGFloat slotW = MGStatusTextWidth(slot, font);
+            if (slotW > itemTextW[i]) itemTextW[i] = slotW;   // 副读数固定列宽，防两位/三位切换抖动
+        }
         itemW[i] = thermo ? (thermoW + gapIconText2 + itemTextW[i]) : itemTextW[i];
     }
 
@@ -657,6 +675,19 @@ BOOL MGStatusIconRunSelfTest(void) {
     printf("  自定义颜色     图标红 %d px / 字体蓝 %d px  %s\n", redPx, bluePx,
            (redPx > 20 && bluePx > 20) ? "OK（分别生效）" : "✗");
     if (!(redPx > 20 && bluePx > 20)) ok = NO;
+
+    NSArray<NSDictionary *> *slotA = @[@{ @"kind": @0, @"text": @"↑9.4M", @"slot": @"↑888.8M" }];
+    NSArray<NSDictionary *> *slotB = @[@{ @"kind": @0, @"text": @"↑128.8M", @"slot": @"↑888.8M" }];
+    NSImage *fixedA = MGStatusCompositeImageMultiColorsSlots(0.5, 1, @"7%", @"100%", slotA,
+                                                             ps, 2.0, YES, 0, MGGaugeStylePill, nil, nil);
+    NSImage *fixedB = MGStatusCompositeImageMultiColorsSlots(0.5, 1, @"100%", @"100%", slotB,
+                                                             ps, 2.0, YES, 0, MGGaugeStylePill, nil, nil);
+    BOOL slotOK = fixedA.size.width == fixedB.size.width &&
+                  fixedA.size.width > MGStatusCompositeImage(0.5, 1, @"7%", NO, 0, NO, nil,
+                                                             ps, 2.0, YES, 0, MGGaugeStylePill).size.width;
+    printf("  固定列宽       7%%/↑9.4M 与 100%%/↑128.8M 等宽 %.1f/%.1f  %s\n",
+           fixedA.size.width, fixedB.size.width, slotOK ? "OK（不随数字伸缩）" : "✗");
+    if (!slotOK) ok = NO;
 
     return ok;
 }

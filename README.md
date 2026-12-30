@@ -8,7 +8,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.10-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.11-blue">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-brightgreen">
 </p>
 
@@ -20,6 +20,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 - 风扇页：转速 + 量程 + 趋势 + 「谁在拉高转速」+ 调速（系统自动 / 手动定速 / 温控曲线；手动与曲线需在页内一键安装特权组件，默认仍是系统自动）；无风扇机型自动不显示这一页（设计说明见 `docs/fan-page-design.md`）
 - 页签可自定义：右键「显示的页面」关掉用不上的页（台式机可直接关「电池」），页签自动重新平分宽度
 - 面板材质可切换：右键「面板材质」可选 **轻雾玻璃（默认，背景模糊 + 半透明深墨）**、**轻墨托底**、**卡片托底**、**玻璃**、**实心**
+- 菜单栏每列固定宽度：主读数与各副读数（温度 / 功率 / 风扇 / 内存百分比 / 负载 / 网络速率）按最宽占位预留，数字在两位与三位之间变化或切换单位时，整个菜单栏区域不再左右抖动；网速 100M 以上自动取整
 - 压力标记两种画法，右键「菜单栏标记」切换：**胶囊液柱（默认）** 或 **空心圆环**（12 点起顺时针扫过的进度弧，圆心留空，0% 只剩淡轨道）
 - 右边跟温度，例如 `◯ 47% ｜ 🌡 29.7°C`；两种画法读数、间距、降频红点位置一致，只换标记本身
 - 数字用中性色，彩色只留给压力标记和温度计
@@ -136,7 +137,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 
 ## 下载
 
-到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-1.0.10.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
+到 [Releases](https://github.com/baikaylyn/monitorgent/releases/latest) 下 `MonitorGent-1.0.11.dmg`，打开后把 App 拖进「应用程序」。首次打开会被 Gatekeeper 拦一下：右键点 App →「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。
 
 ## 构建
 
@@ -150,7 +151,7 @@ macOS 菜单栏硬件监测：整机功率、SoC 分解、温度、内存压力�
 ./build/MonitorGent --export /tmp/mg.csv      # 导出历史库为长表 CSV（--export-json 出 JSON）
 ```
 
-当前版本 **1.0.10（build 71）**，Bundle ID `com.wilkins.monitorgent`。
+当前版本 **1.0.11（build 72）**，Bundle ID `com.wilkins.monitorgent`。
 
 > 通用二进制：构建产物（主程序与 `MGFanHelper`）同时包含 `arm64` + `x86_64`，Apple Silicon 与 Intel Mac 共用同一个 App / DMG。
 >
